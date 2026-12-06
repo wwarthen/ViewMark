@@ -26,14 +26,14 @@ pub fn get(name: &str) -> Option<(Cow<'static, [u8]>, &'static str)> {
     let css = "text/css; charset=utf-8";
     let s = |text: &'static str| Cow::Borrowed(text.as_bytes());
     Some(match name {
-        "github-markdown.css" => (s(GITHUB_CSS), css),
-        "viewer.css" => (s(VIEWER_CSS), css),
+        "github-markdown.css" => (Cow::Owned(light_for_print(GITHUB_CSS).into_bytes()), css),
+        "viewer.css" => (Cow::Owned(light_for_print(VIEWER_CSS).into_bytes()), css),
         "hljs.css" => (
             Cow::Owned(
-                format!(
+                light_for_print(&format!(
                     "@media (prefers-color-scheme: light) {{ {HLJS_LIGHT} }}\n\
                      @media (prefers-color-scheme: dark) {{ {HLJS_DARK} }}\n"
-                )
+                ))
                 .into_bytes(),
             ),
             css,
@@ -50,6 +50,13 @@ pub fn get(name: &str) -> Option<(Cow<'static, [u8]>, &'static str)> {
         "tex-svg-full.js" => (s(include_str!("../assets/vendor/tex-svg-full.js")), js),
         _ => return None,
     })
+}
+
+/// Paper is white, so documents always print in the light theme: dark rules apply on screen
+/// only, and light rules apply in print too.
+fn light_for_print(css: &str) -> String {
+    css.replace("@media (prefers-color-scheme: dark)", "@media screen and (prefers-color-scheme: dark)")
+        .replace("@media (prefers-color-scheme: light)", "@media print, (prefers-color-scheme: light)")
 }
 
 /// Octicons used in alert titles, exposed to the page as `window.__GFMV_ICONS`.
@@ -75,7 +82,7 @@ fn icons_js() -> String {
 fn menu_ids_js() -> String {
     use crate::menu::*;
     let map = serde_json::json!({
-        "OPEN": OPEN, "RELOAD": RELOAD, "CLOSE": CLOSE, "FIND": FIND, "TOC": TOC,
+        "OPEN": OPEN, "RELOAD": RELOAD, "PRINT": PRINT, "CLOSE": CLOSE, "FIND": FIND, "TOC": TOC,
         "ZOOM_IN": ZOOM_IN, "ZOOM_OUT": ZOOM_OUT, "ZOOM_RESET": ZOOM_RESET,
         "NEXT_TAB": NEXT_TAB, "PREV_TAB": PREV_TAB,
     });
@@ -111,6 +118,7 @@ fn chrome_page(part: &str) -> String {
 pub const SHORTCUTS_TEXT: &str = "Ctrl+O\tOpen a file\n\
     F5\tReload\n\
     Ctrl+F\tFind in page\n\
+    Ctrl+P\tPrint\n\
     Ctrl+T\tShow or hide the table of contents\n\
     Ctrl++\tZoom in (also Ctrl+mouse wheel)\n\
     Ctrl+-\tZoom out\n\
@@ -199,6 +207,7 @@ pub fn welcome(registered: bool) -> String {
 <tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>Show or hide the table of contents</td></tr>
 <tr><td><kbd>F5</kbd></td><td>Reload</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Find in page</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>Print</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd></td><td>Zoom</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>Next or previous tab</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>Close the tab</td></tr>

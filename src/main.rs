@@ -738,6 +738,9 @@ impl App {
             }
             menu::CLOSE => self.close_tab(self.active, control_flow),
             menu::EXIT => *control_flow = ControlFlow::Exit,
+            menu::PRINT => {
+                let _ = self.tab().view.print();
+            }
             menu::FIND => self.find(),
             menu::TOC => self.page_toc("toggle"),
             menu::DOCK_LEFT => self.page_toc("left"),

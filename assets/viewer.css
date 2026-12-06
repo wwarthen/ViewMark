@@ -133,3 +133,13 @@ body { background-color: #ffffff; }
 .welcome button:hover { filter: brightness(1.08); }
 .welcome .hint { color: var(--fgColor-muted); }
 .welcome table { display: inline-table; text-align: left; }
+
+/* Printing: only the document, in the light theme (see light_for_print in assets.rs). */
+.mermaid-print { display: none; }
+@media print {
+  #gfmv-toc, #gfmv-toc-btn, #gfmv-status { display: none !important; }
+  body { padding: 0 !important; background: #ffffff !important; }
+  .markdown-body { max-width: none; padding: 0; }
+  .mermaid-screen { display: none; }
+  .mermaid-print { display: block; }
+}

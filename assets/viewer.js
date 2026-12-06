@@ -72,11 +72,10 @@
     const blocks = [...root.querySelectorAll("pre > code.language-mermaid")];
     if (!blocks.length) return;
     await loadScript("mermaid.min.js");
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme: dark.matches ? "dark" : "default",
-    });
+    const draw = (theme, source) => {
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme });
+      return mermaid.render("gfmv-mermaid-" + ++mermaidSeq, source);
+    };
     for (const code of blocks) {
       const pre = code.parentElement;
       const source = code.textContent;
@@ -84,8 +83,16 @@
       div.className = "mermaid-diagram";
       div.dataset.source = source;
       try {
-        const { svg } = await mermaid.render("gfmv-mermaid-" + ++mermaidSeq, source);
+        const { svg } = await draw(dark.matches ? "dark" : "default", source);
         div.innerHTML = svg;
+        if (dark.matches) {
+          // Documents print in the light theme, so keep a light copy for the printer.
+          div.firstElementChild.classList.add("mermaid-screen");
+          const light = document.createElement("div");
+          light.className = "mermaid-print";
+          light.innerHTML = (await draw("default", source)).svg;
+          div.appendChild(light);
+        }
       } catch (e) {
         div.innerHTML = "";
         const err = document.createElement("pre");

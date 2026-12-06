@@ -30,6 +30,7 @@
     else if (ctrl && key === "w") id = ids.CLOSE;
     else if (ctrl && key === "t") id = ids.TOC;
     else if (ctrl && key === "f") id = ids.FIND;
+    else if (ctrl && key === "p") id = ids.PRINT;
     else if (key === "f5" || (ctrl && key === "r")) id = ids.RELOAD;
     else return;
     ev.preventDefault();

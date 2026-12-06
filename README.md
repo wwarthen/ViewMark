@@ -58,6 +58,7 @@ shortcut keys and the current state of the contents panel and zoom level. Press 
 | <kbd>Ctrl</kbd>+<kbd>T</kbd> | Show or hide the table of contents |
 | <kbd>F5</kbd> | Reload |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Find in page |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Print (just the document, in the light theme) |
 | <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Next or previous tab |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | Go to a tab (9 is the last) |

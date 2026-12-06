@@ -22,6 +22,7 @@ pub const RELOAD: u16 = 102;
 pub const EXPLORER: u16 = 103;
 pub const CLOSE: u16 = 104;
 pub const EXIT: u16 = 105;
+pub const PRINT: u16 = 106;
 pub const FIND: u16 = 201;
 pub const TOC: u16 = 202;
 pub const DOCK_LEFT: u16 = 203;
@@ -121,6 +122,8 @@ impl Menu {
         item(file, RELOAD, "&Reload\tF5");
         separator(file);
         item(file, EXPLORER, "Add to &Explorer Context Menu");
+        separator(file);
+        item(file, PRINT, "&Print...\tCtrl+P");
         separator(file);
         item(file, CLOSE, "&Close Tab\tCtrl+W");
         item(file, EXIT, "E&xit\tAlt+F4");
