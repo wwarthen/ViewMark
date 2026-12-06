@@ -1,55 +1,90 @@
-# Generates assets/app.ico: the Markdown mark (M and down arrow) in a rounded square.
+# Generates assets/app.ico: a rendered page (a "#" heading mark, a blue heading bar and lines
+# of text) on a dark rounded square.
 # Run from the repository root: powershell -ExecutionPolicy Bypass -File tools\make-icon.ps1
+#
+# Sizes up to 32 px are drawn from hand-made pixel layouts, so they stay sharp. Larger sizes are drawn from a 64-unit layout with rounded ends
+# and a slanted "#".
 Add-Type -AssemblyName System.Drawing
+
+$bgColor = [System.Drawing.Color]::FromArgb(255, 0x1f, 0x23, 0x28)
+$white = [System.Drawing.Color]::White
+$blue = [System.Drawing.Color]::FromArgb(255, 0x44, 0x93, 0xf8)
+$gray = [System.Drawing.Color]::FromArgb(255, 0x91, 0x98, 0xa1)
+
+function New-RoundRect([double]$x, [double]$y, [double]$w, [double]$h, [double]$r) {
+    $r = [Math]::Min($r, [Math]::Min($w, $h) / 2)
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    if ($r -le 0) { $p.AddRectangle((New-Object System.Drawing.RectangleF $x, $y, $w, $h)); return $p }
+    $d = 2 * $r
+    $p.AddArc($x, $y, $d, $d, 180, 90)
+    $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $p.CloseFigure()
+    return $p
+}
+
+# Pixel layouts for the small sizes: x, y, width, height of each part. The "#" is two uprights
+# and two crossbars, the heading bar is centred on it, and three text lines sit below. 32 px
+# uses the 16 px layout at double scale.
+$layouts = @{
+    16 = @{ hash = @(@(3, 2, 1, 6), @(6, 2, 1, 6), @(2, 3, 6, 1), @(2, 6, 6, 1)); bar = @(9, 4, 5, 2)
+            lines = @(@(2, 9, 12, 1), @(2, 11, 10, 1), @(2, 13, 7, 1)); radius = 3 }
+    20 = @{ hash = @(@(4, 3, 1, 7), @(7, 3, 1, 7), @(3, 4, 6, 1), @(3, 7, 6, 1)); bar = @(11, 5, 6, 2)
+            lines = @(@(3, 12, 14, 1), @(3, 14, 12, 1), @(3, 16, 9, 1)); radius = 4 }
+    24 = @{ hash = @(@(4, 3, 2, 9), @(9, 3, 2, 9), @(3, 4, 9, 2), @(3, 9, 9, 2)); bar = @(14, 6, 7, 3)
+            lines = @(@(3, 14, 18, 2), @(3, 17, 15, 2), @(3, 20, 11, 2)); radius = 4.5 }
+}
+
+function Draw-Small($g, [int]$s) {
+    $k = if ($s -eq 32) { 2 } else { 1 }
+    $l = $layouts[[int]($s / $k)]
+    $g.SmoothingMode = 'AntiAlias'
+    $g.FillPath((New-Object System.Drawing.SolidBrush $bgColor), (New-RoundRect 0 0 $s $s ($l.radius * $k)))
+    $g.SmoothingMode = 'None'
+    $fill = {
+        param($color, $r)
+        $g.FillRectangle((New-Object System.Drawing.SolidBrush $color), [int]($r[0] * $k), [int]($r[1] * $k), [int]($r[2] * $k), [int]($r[3] * $k))
+    }
+    foreach ($r in $l.hash) { & $fill $white $r }
+    & $fill $blue $l.bar
+    foreach ($r in $l.lines) { & $fill $gray $r }
+}
+
+function Draw-Large($g, [int]$s) {
+    $u = $s / 64.0
+    $g.SmoothingMode = 'AntiAlias'
+    $g.FillPath((New-Object System.Drawing.SolidBrush $bgColor), (New-RoundRect (2 * $u) (2 * $u) (60 * $u) (60 * $u) (12 * $u)))
+    $pen = New-Object System.Drawing.Pen $white, (4 * $u)
+    $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
+    $g.DrawLine($pen, [float](16 * $u), [float](12 * $u), [float](13 * $u), [float](30 * $u))
+    $g.DrawLine($pen, [float](25 * $u), [float](12 * $u), [float](22 * $u), [float](30 * $u))
+    $g.DrawLine($pen, [float](10 * $u), [float](18 * $u), [float](28 * $u), [float](18 * $u))
+    $g.DrawLine($pen, [float](9 * $u), [float](25 * $u), [float](27 * $u), [float](25 * $u))
+    $g.FillPath((New-Object System.Drawing.SolidBrush $blue), (New-RoundRect (33 * $u) (15 * $u) (21 * $u) (7 * $u) (3.5 * $u)))
+    $grayBrush = New-Object System.Drawing.SolidBrush $gray
+    foreach ($line in @(@(37, 44), @(45, 38), @(53, 28))) {
+        $g.FillPath($grayBrush, (New-RoundRect (10 * $u) ($line[0] * $u) ($line[1] * $u) (4.5 * $u) (2.25 * $u)))
+    }
+}
 
 $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $pngs = @()
+$outDir = if ($args.Count -gt 0) { $args[0] } else { $null }
 foreach ($s in $sizes) {
     $bmp = New-Object System.Drawing.Bitmap $s, $s
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = 'AntiAlias'
     $g.Clear([System.Drawing.Color]::Transparent)
-
-    # Rounded square background.
-    $r = [Math]::Max(2, $s * 0.18)
-    $inset = [Math]::Max(0.5, $s * 0.03)
-    $w = $s - 2 * $inset
-    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $path.AddArc($inset, $inset, 2 * $r, 2 * $r, 180, 90)
-    $path.AddArc($inset + $w - 2 * $r, $inset, 2 * $r, 2 * $r, 270, 90)
-    $path.AddArc($inset + $w - 2 * $r, $inset + $w - 2 * $r, 2 * $r, 2 * $r, 0, 90)
-    $path.AddArc($inset, $inset + $w - 2 * $r, 2 * $r, 2 * $r, 90, 90)
-    $path.CloseFigure()
-    $bg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 36, 41, 47))
-    $g.FillPath($bg, $path)
-
-    # "M" drawn as a polyline, and a down arrow, on a 16-unit grid.
-    $u = $s / 16.0
-    $white = [System.Drawing.Color]::White
-    $pen = New-Object System.Drawing.Pen $white, ([Math]::Max(1.2, 1.7 * $u))
-    $pen.LineJoin = 'Miter'
-    $pts = @(
-        (New-Object System.Drawing.PointF (3.0 * $u), (11.5 * $u)),
-        (New-Object System.Drawing.PointF (3.0 * $u), (4.5 * $u)),
-        (New-Object System.Drawing.PointF (5.75 * $u), (8.0 * $u)),
-        (New-Object System.Drawing.PointF (8.5 * $u), (4.5 * $u)),
-        (New-Object System.Drawing.PointF (8.5 * $u), (11.5 * $u))
-    )
-    $g.DrawLines($pen, [System.Drawing.PointF[]]$pts)
-    $brush = New-Object System.Drawing.SolidBrush $white
-    $shaft = New-Object System.Drawing.RectangleF (11.4 * $u), (4.5 * $u), ([Math]::Max(1.2, 1.7 * $u)), (4.0 * $u)
-    $g.FillRectangle($brush, $shaft)
-    $arrow = @(
-        (New-Object System.Drawing.PointF (9.6 * $u), (8.0 * $u)),
-        (New-Object System.Drawing.PointF (14.9 * $u), (8.0 * $u)),
-        (New-Object System.Drawing.PointF (12.25 * $u), (11.7 * $u))
-    )
-    $g.FillPolygon($brush, [System.Drawing.PointF[]]$arrow)
+    # Pixel edges at whole coordinates, so a square from 0 to the size covers every pixel.
+    $g.PixelOffsetMode = 'Half'
+    if ($s -le 32) { Draw-Small $g $s } else { Draw-Large $g $s }
     $g.Dispose()
 
     $ms = New-Object System.IO.MemoryStream
     $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
     $pngs += , $ms.ToArray()
+    # Optional: also write each size as a PNG, for previewing.
+    if ($outDir) { $bmp.Save((Join-Path $outDir "icon-$s.png"), [System.Drawing.Imaging.ImageFormat]::Png) }
     $bmp.Dispose()
 }
 
