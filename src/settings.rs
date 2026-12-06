@@ -12,11 +12,19 @@ pub struct Rect {
     pub h: u32,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Settings {
     pub main: Option<Rect>,
     pub maximized: bool,
     pub last_dir: Option<PathBuf>,
+    /// Page zoom factor (1.0 = 100%).
+    pub zoom: f64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { main: None, maximized: false, last_dir: None, zoom: 1.0 }
+    }
 }
 
 fn file() -> PathBuf {
@@ -42,6 +50,7 @@ impl Settings {
             main: rect_from(&v["main"]),
             maximized: v["maximized"].as_bool().unwrap_or(false),
             last_dir: v["lastDir"].as_str().map(PathBuf::from),
+            zoom: v["zoom"].as_f64().filter(|z| (0.25..=5.0).contains(z)).unwrap_or(1.0),
         }
     }
 
@@ -49,6 +58,7 @@ impl Settings {
         let v = json!({
             "main": rect_to(self.main),
             "maximized": self.maximized,
+            "zoom": self.zoom,
             "lastDir": self.last_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
         });
         let path = file();

@@ -249,6 +249,7 @@
     panel.className = "mode-" + mode;
     panel.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
     tocButton.setAttribute("aria-pressed", String(toc.visible));
+    reportToc(mode);
     root.setProperty("--gfmv-dock-left", "0px");
     root.setProperty("--gfmv-dock-right", "0px");
     panel.style.cssText = "";
@@ -264,6 +265,23 @@
       if (mode === "right") panel.style.right = scrollbar + "px";
       if (toc.visible) root.setProperty("--gfmv-dock-" + mode, width + "px");
     }
+  }
+
+  // Keeps the View menu's check marks in step with the panel.
+  let reported = "";
+  function reportToc(mode) {
+    const state = JSON.stringify({ cmd: "toc-state", available: !!panel, visible: !!toc.visible, mode });
+    if (state !== reported) { reported = state; window.ipc.postMessage(state); }
+  }
+
+  // Menu commands: "toggle", or a placement ("left", "float", "right"), which also shows it.
+  function tocCommand(action) {
+    if (!panel) return;
+    if (action === "toggle") { setTocVisible(!toc.visible); return; }
+    toc.mode = action;
+    toc.visible = true;
+    saveToc();
+    layoutToc();
   }
 
   function setTocVisible(visible) {
@@ -436,14 +454,48 @@
     }
   }, true);
 
+  window.addEventListener("wheel", (ev) => {
+    if (!ev.ctrlKey) return;
+    ev.preventDefault();
+    send({ cmd: "zoom", step: ev.deltaY < 0 ? 1 : -1 });
+  }, { passive: false });
+
   // Middle-click and ctrl-click would otherwise ask for a new window.
   document.addEventListener("auxclick", (ev) => {
     if (ev.target.closest && ev.target.closest("a")) ev.preventDefault();
   }, true);
 
+  let altAlone = false;
+  document.addEventListener("keyup", (ev) => {
+    if (ev.key === "Alt" && altAlone) {
+      altAlone = false;
+      ev.preventDefault();
+      send({ cmd: "menu-key", key: "" });
+    }
+  });
+  document.addEventListener("mousedown", () => { altAlone = false; }, true);
+
   document.addEventListener("keydown", (ev) => {
     const key = ev.key.toLowerCase();
     const ctrl = ev.ctrlKey && !ev.altKey;
+    // WebView2 keeps Alt key presses to itself, so pass menu access keys on to the menu bar.
+    altAlone = key === "alt" && !ev.repeat;
+    if (ev.altKey && !ev.ctrlKey && !ev.shiftKey && ["f", "v", "h"].includes(key)) {
+      ev.preventDefault();
+      send({ cmd: "menu-key", key });
+      return;
+    }
+    if (key === "f10" && !ev.ctrlKey && !ev.altKey) {
+      ev.preventDefault();
+      send({ cmd: "menu-key", key: "" });
+      return;
+    }
+    // Zoom is handled by the app so the View menu shows the current level.
+    if (ctrl && ["=", "+", "-", "_", "0"].includes(ev.key)) {
+      ev.preventDefault();
+      send({ cmd: "zoom", step: ev.key === "0" ? 0 : ev.key === "-" || ev.key === "_" ? -1 : 1 });
+      return;
+    }
     if (ctrl && key === "t") {
       ev.preventDefault();
       if (panel) setTocVisible(!toc.visible);
@@ -459,11 +511,12 @@
     }
   });
 
-  window.__gfmv = { update, scrollToId, status };
+  window.__gfmv = { update, scrollToId, status, toc: tocCommand };
 
   function start() {
     if (!content()) return;
     buildPanel();
+    if (!panel) reportToc("right"); // no contents panel on this page
     const hashId = initialHash();
     enhance(() => { if (hashId) scrollToId(hashId); });
   }

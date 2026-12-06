@@ -3,6 +3,7 @@
 //! github.com does, refreshes when the file changes, and shows a floating table of contents.
 
 mod assets;
+mod menu;
 mod render;
 mod settings;
 mod shell;
@@ -26,8 +27,9 @@ use assets::ORIGIN;
 use settings::{Rect, Settings};
 
 #[derive(Debug)]
-enum UserEvent {
+pub enum UserEvent {
     FileChanged,
+    Menu(u16),
     Ipc(String),
     Dropped(PathBuf),
 }
@@ -192,7 +194,11 @@ struct App {
     reload_at: Option<Instant>,
     read_retries: u32,
     settings: Settings,
+    menu: menu::Menu,
 }
+
+/// Zoom steps, as in Edge and Chrome.
+const ZOOM_LEVELS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 
 impl App {
     fn hwnd(&self) -> windows_sys::Win32::Foundation::HWND {
@@ -373,25 +379,131 @@ impl App {
             "open-dialog" => self.open_dialog(),
             "reload" => self.refresh(true),
             "close" => *control_flow = ControlFlow::Exit,
-            "register" | "unregister" => {
-                let register = cmd == "register";
-                let result = if register { shell::register() } else { shell::unregister() };
-                match result {
-                    Ok(()) if register => shell::message(
-                        self.hwnd(),
-                        "\"View with GFM Viewer\" was added to the File Explorer context menu for Markdown files.\n\n\
-                         On Windows 11 it is under \"Show more options\". GFM Viewer is also listed under \"Open with\".",
-                        false,
-                    ),
-                    Ok(()) => shell::message(self.hwnd(), "GFM Viewer was removed from the File Explorer menus.", false),
-                    Err(e) => shell::message(self.hwnd(), &format!("Unable to update the registry: {e}"), true),
-                }
-                if self.doc_path().is_none() {
-                    self.show_welcome();
-                }
-            }
+            "register" | "unregister" => self.registration(cmd == "register"),
+            "toc-state" => self.toc_state(&msg),
+            "zoom" => self.zoom_step(msg["step"].as_i64().unwrap_or(0) as i32),
+            "menu-key" => self.menu_key(msg["key"].as_str().unwrap_or("")),
             _ => {}
         }
+    }
+
+    fn handle_menu(&mut self, id: u16, control_flow: &mut ControlFlow) {
+        match id {
+            menu::OPEN => self.open_dialog(),
+            menu::RELOAD => self.refresh(true),
+            menu::EXPLORER => {
+                let cmd = if shell::is_registered() { "unregister" } else { "register" };
+                self.registration(cmd == "register");
+            }
+            menu::CLOSE => *control_flow = ControlFlow::Exit,
+            menu::FIND => self.find(),
+            menu::TOC => self.page_toc("toggle"),
+            menu::DOCK_LEFT => self.page_toc("left"),
+            menu::FLOAT => self.page_toc("float"),
+            menu::DOCK_RIGHT => self.page_toc("right"),
+            menu::ZOOM_IN => self.zoom_step(1),
+            menu::ZOOM_OUT => self.zoom_step(-1),
+            menu::ZOOM_RESET => self.zoom_step(0),
+            menu::SHORTCUTS => shell::message(self.hwnd(), assets::SHORTCUTS_TEXT, false),
+            menu::ABOUT => shell::message(
+                self.hwnd(),
+                &format!(
+                    "GFM Viewer {}\n\nViews GitHub Flavored Markdown the way github.com renders it.\n\n\
+                     Rendering: comrak. Styles: github-markdown-css. Highlighting: highlight.js.\n\
+                     Diagrams: Mermaid. Math: MathJax. Display: Microsoft Edge WebView2.",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                false,
+            ),
+            _ => {}
+        }
+    }
+
+    fn page_toc(&self, action: &str) {
+        let _ = self.main_view.evaluate_script(&format!("window.__gfmv && __gfmv.toc({action:?});"));
+    }
+
+    /// Opens WebView2's built-in find bar, which is bound to Ctrl+F inside the page.
+    /// Opens the menu bar for an Alt access key (or F10/a lone Alt when `key` is empty).
+    /// WebView2 keeps keyboard focus, so the page forwards these keys here.
+    fn menu_key(&self, key: &str) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SC_KEYMENU, WM_SYSCOMMAND};
+        let ch = key.chars().next().map_or(0, |c| c as isize);
+        unsafe { PostMessageW(self.hwnd(), WM_SYSCOMMAND, SC_KEYMENU as usize, ch) };
+    }
+
+    fn find(&self) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
+        };
+        let _ = self.main_view.focus();
+        let key = |vk: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 },
+            },
+        };
+        let inputs = [key(VK_CONTROL, false), key(b'F' as u16, false), key(b'F' as u16, true), key(VK_CONTROL, true)];
+        unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+    }
+
+    /// `direction`: 1 zooms in, -1 zooms out, 0 resets to 100%.
+    fn zoom_step(&mut self, direction: i32) {
+        let current = self.settings.zoom;
+        let next = match direction {
+            0 => 1.0,
+            d if d > 0 => ZOOM_LEVELS.iter().copied().find(|&z| z > current + 0.001).unwrap_or(current),
+            _ => ZOOM_LEVELS.iter().rev().copied().find(|&z| z < current - 0.001).unwrap_or(current),
+        };
+        self.set_zoom(next);
+    }
+
+    fn set_zoom(&mut self, zoom: f64) {
+        self.settings.zoom = zoom;
+        let _ = self.main_view.zoom(zoom);
+        self.menu.set_text(menu::ZOOM_RESET, &format!("&Actual Size ({:.0}%)\tCtrl+0", zoom * 100.0));
+    }
+
+    fn registration(&mut self, register: bool) {
+        let result = if register { shell::register() } else { shell::unregister() };
+        match result {
+            Ok(()) if register => shell::message(
+                self.hwnd(),
+                "\"View with GFM Viewer\" was added to the File Explorer context menu for Markdown files.\n\n\
+                 On Windows 11 it is under \"Show more options\". GFM Viewer is also listed under \"Open with\".",
+                false,
+            ),
+            Ok(()) => shell::message(self.hwnd(), "GFM Viewer was removed from the File Explorer menus.", false),
+            Err(e) => shell::message(self.hwnd(), &format!("Unable to update the registry: {e}"), true),
+        }
+        self.update_explorer_item();
+        if self.doc_path().is_none() {
+            self.show_welcome();
+        }
+    }
+
+    fn update_explorer_item(&self) {
+        let text = if shell::is_registered() {
+            "Remove from &Explorer Context Menu"
+        } else {
+            "Add to &Explorer Context Menu"
+        };
+        self.menu.set_text(menu::EXPLORER, text);
+    }
+
+    /// Mirrors the page's contents panel state in the View menu.
+    fn toc_state(&self, msg: &Value) {
+        let available = msg["available"].as_bool().unwrap_or(false);
+        for id in [menu::TOC, menu::DOCK_LEFT, menu::FLOAT, menu::DOCK_RIGHT] {
+            self.menu.set_enabled(id, available);
+        }
+        self.menu.set_checked(menu::TOC, available && msg["visible"].as_bool().unwrap_or(false));
+        let id = match msg["mode"].as_str() {
+            Some("left") => menu::DOCK_LEFT,
+            Some("float") => menu::FLOAT,
+            _ => menu::DOCK_RIGHT,
+        };
+        self.menu.set_dock(id);
     }
 
     fn save_settings(&mut self) {
@@ -433,7 +545,7 @@ fn build_webview(
         .with_url(url)
         .with_background_color(if dark { (13, 17, 23, 255) } else { (255, 255, 255, 255) })
         .with_devtools(cfg!(debug_assertions))
-        .with_hotkeys_zoom(true)
+        .with_hotkeys_zoom(false) // zoom keys go through the page so the menu stays in step
         .with_custom_protocol("app".into(), move |_id, request| handle_request(&protocol_doc, &request))
         .with_ipc_handler(move |request: Request<String>| {
             let _ = ipc_proxy.send_event(UserEvent::Ipc(request.body().clone()));
@@ -483,13 +595,15 @@ fn main() {
     let icon = Icon::from_resource(1, None).ok();
 
     // Main window.
-    let mut main_builder = WebViewWindow::main(&settings, icon.clone());
+    let mut main_menu = menu::Menu::new();
+    let mut main_builder = WebViewWindow::main(&settings, icon.clone()).with_menu(main_menu.bar as isize);
     if let Some(r) = settings.main.filter(|r| on_screen(&event_loop, r)) {
         main_builder = main_builder
             .with_position(PhysicalPosition::new(r.x, r.y))
             .with_inner_size(PhysicalSize::new(r.w, r.h));
     }
     let main_window = main_builder.build(&event_loop).expect("create main window");
+    main_menu.attach(main_window.hwnd() as _, proxy.clone());
     // Outer size was saved; correct for the frame so the window does not grow each launch.
     if let Some(r) = settings.main.filter(|r| on_screen(&event_loop, r)) {
         let outer = main_window.outer_size();
@@ -525,7 +639,12 @@ fn main() {
         reload_at: None,
         read_retries: 0,
         settings,
+        menu: main_menu,
     };
+    app.update_explorer_item();
+    app.toc_state(&Value::Null);
+    let zoom = app.settings.zoom;
+    app.set_zoom(zoom);
     if let Some(path) = initial {
         app.open_document(path, "");
     }
@@ -542,6 +661,7 @@ fn main() {
                 app.reload_at = Some(Instant::now() + Duration::from_millis(150));
             }
             Event::UserEvent(UserEvent::Ipc(body)) => app.handle_ipc(&body, control_flow),
+            Event::UserEvent(UserEvent::Menu(id)) => app.handle_menu(id, control_flow),
             Event::UserEvent(UserEvent::Dropped(path)) => {
                 if path.is_file() {
                     app.open_document(path, "");

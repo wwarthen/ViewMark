@@ -66,6 +66,17 @@ fn icons_js() -> String {
     format!("window.__GFMV_ICONS = {map};")
 }
 
+/// Shown by Help > Keyboard Shortcuts.
+pub const SHORTCUTS_TEXT: &str = "Ctrl+O\tOpen a file\n\
+    F5\tReload\n\
+    Ctrl+F\tFind in page\n\
+    Ctrl+T\tShow or hide the table of contents\n\
+    Ctrl++\tZoom in (also Ctrl+mouse wheel)\n\
+    Ctrl+-\tZoom out\n\
+    Ctrl+0\tActual size\n\
+    Ctrl+W\tClose\n\
+    Alt\tUse the menu bar from the keyboard";
+
 pub fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
