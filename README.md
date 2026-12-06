@@ -13,7 +13,7 @@ contents window.
   ([github-markdown-css](https://github.com/sindresorhus/github-markdown-css)) and follows the
   Windows light or dark theme.
 - **Code, diagrams and math.** Code blocks are highlighted with highlight.js using GitHub's
-  themes, ` ```mermaid ` blocks are drawn with Mermaid, and `$Ã¢â‚¬Â¦$`, `$$Ã¢â‚¬Â¦$$` and ` ```math `
+  themes, ` ```mermaid ` blocks are drawn with Mermaid, and `$…$`, `$$…$$` and ` ```math `
   are typeset with MathJax, all offline.
 - **Live refresh.** The file's folder is watched, so saves from any editor (including ones
   that save by renaming a temporary file) update the view in place without losing the scroll
@@ -39,7 +39,11 @@ contents window.
 gfmviewer.exe path\to\README.md
 ```
 
-Or start it without arguments and use **Open a Markdown fileÃ¢â‚¬Â¦**, or drop a file on the window.
+Or start it without arguments and use **Open a Markdown file…**, or drop a file on the window.
+
+Every command is also on the **File**, **View** and **Help** menus, which show the shortcut keys and the
+current state of the contents panel and zoom level. Press <kbd>Alt</kbd> or <kbd>F10</kbd> (or <kbd>Alt</kbd> plus the
+underlined letter) to use the menu bar from the keyboard.
 
 | Shortcut | Action |
 | --- | --- |
@@ -49,6 +53,7 @@ Or start it without arguments and use **Open a Markdown fileÃ¢â‚¬Â¦**, o
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Find in page |
 | <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom |
 | <kbd>Ctrl</kbd>+<kbd>W</kbd> | Close |
+| <kbd>Alt</kbd> / <kbd>F10</kbd> | Menu bar |
 
 ### Adding it to File Explorer
 
@@ -94,10 +99,11 @@ fixes it; until then, load the build environment into the current PowerShell fir
 | Path | Purpose |
 | --- | --- |
 | `src/main.rs` | Windows, event loop, file watching, IPC with the pages, link handling |
+| `src/menu.rs` | Native menu bar (File, View, Help) |
 | `src/render.rs` | Markdown to HTML with GitHub's options, HTML tag filtering |
 | `src/assets.rs` | Embedded web assets, page templates, content security policy |
 | `src/shell.rs` | Explorer registration, open dialog, opening links |
-| `src/settings.rs` | Saved window positions |
+| `src/settings.rs` | Saved window position and zoom level |
 | `assets/viewer.js` | Page script: anchors, alert icons, highlighting, Mermaid, math, scroll keeping, contents panel |
 | `assets/vendor/` | Third-party web assets (see below) |
 | `samples/` | Test documents covering every feature |
