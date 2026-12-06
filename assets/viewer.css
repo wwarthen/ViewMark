@@ -1,5 +1,9 @@
 /* Page chrome around .markdown-body, matching github.com's file view. */
+html { color-scheme: light dark; }
 html, body { margin: 0; padding: 0; }
+/* Room for a docked contents panel (set by viewer.js). */
+body { padding-left: var(--gfmv-dock-left, 0px); padding-right: var(--gfmv-dock-right, 0px); }
+html.gfmv-dragging, html.gfmv-dragging * { user-select: none !important; }
 body { background-color: #ffffff; }
 @media (prefers-color-scheme: dark) { body { background-color: #0d1117; } }
 
@@ -26,7 +30,7 @@ body { background-color: #ffffff; }
 
 /* Contents button, styled like github.com's "Outline" button on file views. */
 #gfmv-toc-btn {
-  position: fixed; top: 12px; right: 20px; z-index: 20;
+  position: fixed; top: 12px; right: calc(20px + var(--gfmv-dock-right, 0px)); z-index: 20;
   display: flex; align-items: center; justify-content: center;
   width: 32px; height: 32px; padding: 0; cursor: pointer;
   color: #59636e; background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px;
@@ -40,6 +44,72 @@ body { background-color: #ffffff; }
   #gfmv-toc-btn:hover { background: #262c36; color: #f0f6fc; }
   #gfmv-toc-btn[aria-pressed="true"] { color: #4493f8; background: #388bfd1a; border-color: #4493f866; }
 }
+
+/* Contents panel. Colours follow github.com's light and dark themes. */
+#gfmv-toc {
+  --toc-fg: #1f2328; --toc-muted: #59636e; --toc-bg: #ffffff; --toc-subtle: #f6f8fa;
+  --toc-hover: #818b981a; --toc-active-bg: #0969da1a; --toc-active-fg: #0969da;
+  --toc-border: #d1d9e0; --toc-accent: #0969da;
+  position: fixed; z-index: 30; box-sizing: border-box;
+  display: flex; flex-direction: column;
+  color: var(--toc-fg); background: var(--toc-bg);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  #gfmv-toc {
+    --toc-fg: #f0f6fc; --toc-muted: #9198a1; --toc-bg: #0d1117; --toc-subtle: #151b23;
+    --toc-hover: #656c7633; --toc-active-bg: #4493f81a; --toc-active-fg: #4493f8;
+    --toc-border: #3d444d; --toc-accent: #4493f8;
+  }
+}
+#gfmv-toc[hidden] { display: none; }
+#gfmv-toc.mode-left { top: 0; bottom: 0; left: 0; border-right: 1px solid var(--toc-border); }
+#gfmv-toc.mode-right { top: 0; bottom: 0; right: 0; border-left: 1px solid var(--toc-border); }
+#gfmv-toc.mode-float {
+  border: 1px solid var(--toc-border); border-radius: 12px; overflow: hidden;
+  box-shadow: 0 8px 24px #42474e33;
+}
+@media (prefers-color-scheme: dark) { #gfmv-toc.mode-float { box-shadow: 0 8px 24px #01040980; } }
+
+#gfmv-toc .toc-header {
+  display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px;
+  background: var(--toc-subtle); border-bottom: 1px solid var(--toc-border);
+}
+#gfmv-toc.mode-float .toc-header { cursor: move; }
+#gfmv-toc .toc-title { flex: 1; font-weight: 600; }
+#gfmv-toc .toc-tools { display: flex; gap: 2px; }
+#gfmv-toc .toc-tools button {
+  display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  color: var(--toc-muted); background: transparent; border: 0; border-radius: 6px; cursor: pointer;
+}
+#gfmv-toc .toc-tools button:hover { background: var(--toc-hover); color: var(--toc-fg); }
+#gfmv-toc .toc-tools button[aria-pressed="true"] { color: var(--toc-active-fg); background: var(--toc-active-bg); }
+#gfmv-toc .toc-filter { padding: 8px; }
+#gfmv-toc input {
+  box-sizing: border-box; width: 100%; padding: 5px 8px; font: inherit; color: var(--toc-fg);
+  background: var(--toc-bg); border: 1px solid var(--toc-border); border-radius: 6px; outline: none;
+}
+#gfmv-toc input:focus { border-color: var(--toc-accent); box-shadow: inset 0 0 0 1px var(--toc-accent); }
+#gfmv-toc .toc-list { list-style: none; margin: 0; padding: 0 0 8px; overflow-y: auto; flex: 1; }
+#gfmv-toc .toc-list li {
+  margin: 0 8px; padding: 3px 12px; border-radius: 6px; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#gfmv-toc .toc-list li:hover { background: var(--toc-hover); }
+#gfmv-toc .toc-list li.top { font-weight: 600; }
+#gfmv-toc .toc-list li.active { background: var(--toc-active-bg); color: var(--toc-active-fg); font-weight: 600; }
+#gfmv-toc .toc-empty { padding: 16px; color: var(--toc-muted); text-align: center; }
+
+/* Drag handles: the divider for docked panels, the corner grip for the floating one. */
+#gfmv-toc .toc-divider { position: absolute; top: 0; bottom: 0; width: 7px; cursor: col-resize; display: none; }
+#gfmv-toc.mode-left .toc-divider { display: block; right: -4px; }
+#gfmv-toc.mode-right .toc-divider { display: block; left: -4px; }
+#gfmv-toc .toc-divider:hover, html.gfmv-dragging #gfmv-toc .toc-divider { background: var(--toc-accent); opacity: .5; }
+#gfmv-toc .toc-grip {
+  position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; display: none;
+  background: linear-gradient(135deg, transparent 50%, var(--toc-border) 50%, var(--toc-border) 60%, transparent 60%, transparent 75%, var(--toc-border) 75%, var(--toc-border) 85%, transparent 85%);
+}
+#gfmv-toc.mode-float .toc-grip { display: block; }
 
 /* Status banner (file missing, read errors). */
 #gfmv-status {

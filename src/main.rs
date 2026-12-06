@@ -25,16 +25,10 @@ use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder}
 use assets::ORIGIN;
 use settings::{Rect, Settings};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Source {
-    Main,
-    Toc,
-}
-
 #[derive(Debug)]
 enum UserEvent {
     FileChanged,
-    Ipc(Source, String),
+    Ipc(String),
     Dropped(PathBuf),
 }
 
@@ -49,8 +43,6 @@ struct Doc {
     url_path: String,
     /// HTML last sent to the page, so unchanged saves do not cause a refresh.
     last_html: Option<String>,
-    /// Whether the contents window is showing, for the page's toolbar button.
-    toc_visible: bool,
 }
 
 type SharedDoc = Arc<Mutex<Doc>>;
@@ -177,7 +169,7 @@ fn handle_request(doc: &SharedDoc, request: &Request<Vec<u8>>) -> Response<Cow<'
         && path == doc.url_path {
             let (html, status) = render_document(&doc_path);
             let title = doc_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let page = assets::page(&title, &html, &status, Some(doc.toc_visible));
+            let page = assets::page(&title, &html, &status, true);
             doc.last_html = Some(html);
             return respond(StatusCode::OK, "text/html; charset=utf-8", Cow::Owned(page.into_bytes()));
         }
@@ -196,13 +188,6 @@ struct App {
     doc: SharedDoc,
     main_window: Window,
     main_view: WebView,
-    toc_window: Window,
-    toc_view: WebView,
-    toc_ready: bool,
-    /// Whether the contents window is currently shown (tao can report a never-shown window as visible).
-    toc_shown: bool,
-    toc_items: String,
-    toc_active: String,
     watcher: Option<notify::RecommendedWatcher>,
     reload_at: Option<Instant>,
     read_retries: u32,
@@ -247,12 +232,6 @@ impl App {
         }
         self.settings.last_dir = Some(dir.clone());
         self.watch(&path);
-        self.toc_items = "[]".into();
-        self.toc_active = "null".into();
-        self.push_toc();
-        if self.settings.toc_visible && !self.toc_shown {
-            self.set_toc_visible(true);
-        }
         let fragment = if hash.is_empty() { String::new() } else { format!("#{hash}") };
         let _ = self.main_view.load_url(&format!("{ORIGIN}{url_path}{fragment}"));
         self.set_title();
@@ -328,46 +307,6 @@ impl App {
         }
     }
 
-    fn push_toc(&self) {
-        if self.toc_ready {
-            let _ = self.toc_view.evaluate_script(&format!(
-                "__toc.set({}); __toc.active({});",
-                self.toc_items, self.toc_active
-            ));
-        }
-    }
-
-    fn set_toc_visible(&mut self, visible: bool) {
-        if visible {
-            self.ensure_toc_on_screen();
-        }
-        self.toc_window.set_visible(visible);
-        self.toc_shown = visible;
-        // Keep the keyboard in the document so scrolling keys keep working.
-        self.main_window.set_focus();
-        self.settings.toc_visible = visible;
-        self.doc.lock().unwrap().toc_visible = visible;
-        let _ = self
-            .main_view
-            .evaluate_script(&format!("window.__gfmv && __gfmv.tocState({visible});"));
-    }
-
-    /// Moves the contents window next to the main window if it is not on any monitor
-    /// (for example after a monitor was disconnected).
-    fn ensure_toc_on_screen(&self) {
-        let Some(r) = window_rect(&self.toc_window) else { return };
-        let visible = self.main_window.available_monitors().any(|m| {
-            let (p, s) = (m.position(), m.size());
-            r.x + 40 < p.x + s.width as i32
-                && r.x + r.w as i32 - 40 > p.x
-                && r.y >= p.y - 8
-                && r.y + 40 < p.y + s.height as i32
-        });
-        if !visible {
-            self.toc_window.set_outer_position(default_toc_position(&self.main_window));
-        }
-    }
-
     fn open_dialog(&mut self) {
         let start = self
             .doc_path()
@@ -414,26 +353,16 @@ impl App {
         }
     }
 
-    fn handle_ipc(&mut self, source: Source, body: &str, control_flow: &mut ControlFlow) {
+    fn handle_ipc(&mut self, body: &str, control_flow: &mut ControlFlow) {
         let Ok(msg) = serde_json::from_str::<Value>(body) else { return };
         let cmd = msg["cmd"].as_str().unwrap_or("");
-        match (source, cmd) {
-            (Source::Main, "toc") => {
-                self.toc_items = msg["items"].to_string();
-                self.push_toc();
-            }
-            (Source::Main, "active") => {
-                self.toc_active = msg["id"].to_string();
-                if self.toc_ready {
-                    let _ = self.toc_view.evaluate_script(&format!("__toc.active({});", self.toc_active));
-                }
-            }
-            (Source::Main, "open-link") => {
+        match cmd {
+            "open-link" => {
                 let path = msg["path"].as_str().unwrap_or("").to_owned();
                 let hash = msg["hash"].as_str().unwrap_or("").to_owned();
                 self.open_link(&path, &hash);
             }
-            (Source::Main, "open-external") => {
+            "open-external" => {
                 if let Some(url) = msg["url"].as_str() {
                     let lower = url.to_ascii_lowercase();
                     if ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
@@ -441,10 +370,10 @@ impl App {
                     }
                 }
             }
-            (Source::Main, "open-dialog") => self.open_dialog(),
-            (Source::Main, "reload") => self.refresh(true),
-            (Source::Main, "close") => *control_flow = ControlFlow::Exit,
-            (Source::Main, "register") | (Source::Main, "unregister") => {
+            "open-dialog" => self.open_dialog(),
+            "reload" => self.refresh(true),
+            "close" => *control_flow = ControlFlow::Exit,
+            "register" | "unregister" => {
                 let register = cmd == "register";
                 let result = if register { shell::register() } else { shell::unregister() };
                 match result {
@@ -461,18 +390,6 @@ impl App {
                     self.show_welcome();
                 }
             }
-            (Source::Toc, "toc-ready") => {
-                self.toc_ready = true;
-                self.push_toc();
-            }
-            (Source::Toc, "goto") => {
-                let id = msg["id"].to_string();
-                let _ = self.main_view.evaluate_script(&format!("__gfmv.scrollToId({id});"));
-            }
-            (_, "toggle-toc") => {
-                let visible = !self.toc_shown;
-                self.set_toc_visible(visible);
-            }
             _ => {}
         }
     }
@@ -483,22 +400,8 @@ impl App {
             && let Some(r) = window_rect(&self.main_window) {
                 self.settings.main = Some(r);
             }
-        if let Some(r) = window_rect(&self.toc_window)
-            && self.toc_shown {
-                self.settings.toc = Some(r);
-            }
         self.settings.save();
     }
-}
-
-/// Top right of the main window's content area, clear of the page's contents button.
-fn default_toc_position(main: &Window) -> PhysicalPosition<i32> {
-    let Ok(pos) = main.outer_position() else { return PhysicalPosition::new(100, 100) };
-    let scale = main.scale_factor();
-    let width = main.outer_size().width as i32;
-    let x = pos.x + width - (340.0 * scale) as i32;
-    let y = pos.y + (100.0 * scale) as i32;
-    PhysicalPosition::new(x.max(pos.x), y)
 }
 
 fn window_rect(window: &Window) -> Option<Rect> {
@@ -520,7 +423,6 @@ fn build_webview(
     window: &Window,
     doc: &SharedDoc,
     proxy: &EventLoopProxy<UserEvent>,
-    source: Source,
     url: String,
 ) -> wry::Result<WebView> {
     let protocol_doc = doc.clone();
@@ -531,10 +433,10 @@ fn build_webview(
         .with_url(url)
         .with_background_color(if dark { (13, 17, 23, 255) } else { (255, 255, 255, 255) })
         .with_devtools(cfg!(debug_assertions))
-        .with_hotkeys_zoom(source == Source::Main)
+        .with_hotkeys_zoom(true)
         .with_custom_protocol("app".into(), move |_id, request| handle_request(&protocol_doc, &request))
         .with_ipc_handler(move |request: Request<String>| {
-            let _ = ipc_proxy.send_event(UserEvent::Ipc(source, request.body().clone()));
+            let _ = ipc_proxy.send_event(UserEvent::Ipc(request.body().clone()));
         })
         .with_navigation_handler(|url| url.starts_with("http://app.localhost/"))
         .with_new_window_req_handler(|url, _features| {
@@ -544,15 +446,13 @@ fn build_webview(
             }
             NewWindowResponse::Deny
         });
-    if source == Source::Main {
-        builder = builder.with_drag_drop_handler(move |event| {
-            if let DragDropEvent::Drop { paths, .. } = event
-                && let Some(p) = paths.into_iter().next() {
-                    let _ = drop_proxy.send_event(UserEvent::Dropped(p));
-                }
-            true
-        });
-    }
+    builder = builder.with_drag_drop_handler(move |event| {
+        if let DragDropEvent::Drop { paths, .. } = event
+            && let Some(p) = paths.into_iter().next() {
+                let _ = drop_proxy.send_event(UserEvent::Dropped(p));
+            }
+        true
+    });
     builder.build(window)
 }
 
@@ -598,35 +498,10 @@ fn main() {
         main_window.set_inner_size(PhysicalSize::new(r.w.saturating_sub(fw), r.h.saturating_sub(fh)));
     }
 
-    // Floating table of contents, owned by the main window so it stays above it.
-    let mut toc_builder = WindowBuilder::new()
-        .with_title("Contents")
-        .with_window_icon(icon.clone())
-        .with_inner_size(LogicalSize::new(300.0, 520.0))
-        .with_min_inner_size(LogicalSize::new(180.0, 160.0))
-        .with_visible(false)
-        .with_skip_taskbar(true)
-        .with_owner_window(main_window.hwnd());
-    match settings.toc.filter(|r| on_screen(&event_loop, r)) {
-        Some(r) => {
-            toc_builder = toc_builder.with_position(PhysicalPosition::new(r.x, r.y));
-        }
-        None => {
-            toc_builder = toc_builder.with_position(default_toc_position(&main_window));
-        }
-    }
-    let toc_window = toc_builder.build(&event_loop).expect("create contents window");
-    if let Some(r) = settings.toc.filter(|r| on_screen(&event_loop, r)) {
-        let outer = toc_window.outer_size();
-        let inner = toc_window.inner_size();
-        let (fw, fh) = (outer.width.saturating_sub(inner.width), outer.height.saturating_sub(inner.height));
-        toc_window.set_inner_size(PhysicalSize::new(r.w.saturating_sub(fw), r.h.saturating_sub(fh)));
-    }
-
     let doc: SharedDoc = Arc::new(Mutex::new(Doc::default()));
     let mut context = WebContext::new(Some(shell::data_dir().join("WebView2")));
     let welcome = format!("{ORIGIN}{}welcome.html", assets::PREFIX);
-    let main_view = match build_webview(&mut context, &main_window, &doc, &proxy, Source::Main, welcome) {
+    let main_view = match build_webview(&mut context, &main_window, &doc, &proxy, welcome) {
         Ok(v) => v,
         Err(e) => {
             shell::message(
@@ -641,27 +516,16 @@ fn main() {
             return;
         }
     };
-    let toc_url = format!("{ORIGIN}{}toc.html", assets::PREFIX);
-    let toc_view = build_webview(&mut context, &toc_window, &doc, &proxy, Source::Toc, toc_url)
-        .expect("create contents view");
-
     let mut app = App {
         proxy: proxy.clone(),
         doc,
         main_window,
         main_view,
-        toc_window,
-        toc_view,
-        toc_ready: false,
-        toc_shown: false,
-        toc_items: "[]".into(),
-        toc_active: "null".into(),
         watcher: None,
         reload_at: None,
         read_retries: 0,
         settings,
     };
-    // The contents window opens with the first document (it would be empty before that).
     if let Some(path) = initial {
         app.open_document(path, "");
     }
@@ -677,18 +541,14 @@ fn main() {
                 // Debounce: editors often write a file in several steps.
                 app.reload_at = Some(Instant::now() + Duration::from_millis(150));
             }
-            Event::UserEvent(UserEvent::Ipc(source, body)) => app.handle_ipc(source, &body, control_flow),
+            Event::UserEvent(UserEvent::Ipc(body)) => app.handle_ipc(&body, control_flow),
             Event::UserEvent(UserEvent::Dropped(path)) => {
                 if path.is_file() {
                     app.open_document(path, "");
                 }
             }
-            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
-                if window_id == app.toc_window.id() {
-                    app.set_toc_visible(false);
-                } else {
-                    *control_flow = ControlFlow::Exit;
-                }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                *control_flow = ControlFlow::Exit;
             }
             Event::LoopDestroyed => app.save_settings(),
             _ => {}

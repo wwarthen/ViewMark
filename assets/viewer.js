@@ -128,19 +128,195 @@
     }
   }
 
-  // ---- Outline for the TOC window -----------------------------------------------------
+  // ---- Contents panel ------------------------------------------------------------------
+  // An in-page panel listing the headings. It can float (drag the header, resize from the
+  // corner) or dock to the left or right edge as a sidebar with a draggable divider.
+  // Its state is kept in localStorage, which WebView2 stores in the user's profile.
+  const TOC_KEY = "gfmv.toc";
+  const toc = Object.assign(
+    { visible: true, mode: "right", width: 280, x: null, y: 72, w: 300, h: 460 },
+    (() => { try { return JSON.parse(localStorage.getItem(TOC_KEY)) || {}; } catch (_) { return {}; } })()
+  );
+  const saveToc = () => { try { localStorage.setItem(TOC_KEY, JSON.stringify(toc)); } catch (_) {} };
+
+  const ICONS = {
+    left: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="2.5" y="3.5" width="4" height="9" fill="currentColor"/></svg>',
+    float: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="7" y="5.5" width="5" height="5" rx="0.5" fill="currentColor"/></svg>',
+    right: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9.5" y="3.5" width="4" height="9" fill="currentColor"/></svg>',
+    close: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>',
+  };
+
+  let panel = null, listEl = null, filterEl = null, emptyEl = null, tocButton = null;
   let headings = [];
+  let items = [];
   let activeId = null;
+
+  function buildPanel() {
+    tocButton = document.getElementById("gfmv-toc-btn");
+    if (!tocButton || panel) return; // only document pages have a contents panel
+    panel = document.createElement("aside");
+    panel.id = "gfmv-toc";
+    panel.setAttribute("aria-label", "Table of contents");
+    panel.innerHTML =
+      '<div class="toc-header"><span class="toc-title">Contents</span><div class="toc-tools">' +
+      '<button data-mode="left" title="Dock on the left">' + ICONS.left + "</button>" +
+      '<button data-mode="float" title="Float">' + ICONS.float + "</button>" +
+      '<button data-mode="right" title="Dock on the right">' + ICONS.right + "</button>" +
+      '<button data-action="close" title="Close (Ctrl+T)">' + ICONS.close + "</button>" +
+      "</div></div>" +
+      '<div class="toc-filter"><input type="search" placeholder="Filter headings" spellcheck="false"></div>' +
+      '<ul class="toc-list"></ul><div class="toc-empty"></div>' +
+      '<div class="toc-divider" title="Drag to resize"></div><div class="toc-grip"></div>';
+    document.body.appendChild(panel);
+    listEl = panel.querySelector(".toc-list");
+    filterEl = panel.querySelector("input");
+    emptyEl = panel.querySelector(".toc-empty");
+
+    tocButton.addEventListener("click", () => setTocVisible(!toc.visible));
+    panel.querySelector(".toc-tools").addEventListener("click", (ev) => {
+      const b = ev.target.closest("button");
+      if (!b) return;
+      if (b.dataset.action === "close") setTocVisible(false);
+      else if (b.dataset.mode) { toc.mode = b.dataset.mode; saveToc(); layoutToc(); }
+    });
+    listEl.addEventListener("click", (ev) => {
+      const li = ev.target.closest("li");
+      if (li && scrollToId(li.dataset.id)) setActive(li.dataset.id);
+    });
+    filterEl.addEventListener("input", renderToc);
+    filterEl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && filterEl.value) { ev.stopPropagation(); filterEl.value = ""; renderToc(); }
+      else if (ev.key === "Enter") { const li = listEl.querySelector("li"); if (li) scrollToId(li.dataset.id); }
+    });
+
+    // Divider between a docked panel and the document.
+    dragWith(panel.querySelector(".toc-divider"), (ev) => {
+      toc.width = toc.mode === "left" ? ev.clientX : document.documentElement.clientWidth - ev.clientX;
+      layoutToc();
+    });
+    // Moving and resizing the floating panel.
+    let grab = null;
+    dragWith(panel.querySelector(".toc-header"), (ev, start) => {
+      if (toc.mode !== "float") return;
+      if (start) grab = { dx: ev.clientX - panel.offsetLeft, dy: ev.clientY - panel.offsetTop };
+      toc.x = ev.clientX - grab.dx;
+      toc.y = ev.clientY - grab.dy;
+      layoutToc();
+    }, (ev) => !ev.target.closest("button"));
+    let corner = null;
+    dragWith(panel.querySelector(".toc-grip"), (ev, start) => {
+      if (start) corner = { dx: panel.offsetWidth - ev.clientX, dy: panel.offsetHeight - ev.clientY };
+      toc.w = ev.clientX + corner.dx;
+      toc.h = ev.clientY + corner.dy;
+      layoutToc();
+    });
+    window.addEventListener("resize", layoutToc);
+    layoutToc();
+  }
+
+  // Pointer dragging helper: calls move(ev, isStart) while the pointer is held down.
+  function dragWith(el, move, accept) {
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || (accept && !accept(ev))) return;
+      ev.preventDefault();
+      el.setPointerCapture(ev.pointerId);
+      document.documentElement.classList.add("gfmv-dragging");
+      move(ev, true);
+      const onMove = (e) => move(e, false);
+      const onUp = () => {
+        el.removeEventListener("pointermove", onMove);
+        el.removeEventListener("pointerup", onUp);
+        el.removeEventListener("pointercancel", onUp);
+        document.documentElement.classList.remove("gfmv-dragging");
+        saveToc();
+      };
+      el.addEventListener("pointermove", onMove);
+      el.addEventListener("pointerup", onUp);
+      el.addEventListener("pointercancel", onUp);
+    });
+  }
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  function layoutToc() {
+    if (!panel) return;
+    const root = document.documentElement.style;
+    // Use the client area so a docked panel never covers the page's scrollbar.
+    const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const scrollbar = window.innerWidth - vw;
+    const mode = ["left", "right", "float"].includes(toc.mode) ? toc.mode : "right";
+    panel.hidden = !toc.visible;
+    panel.className = "mode-" + mode;
+    panel.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+    tocButton.setAttribute("aria-pressed", String(toc.visible));
+    root.setProperty("--gfmv-dock-left", "0px");
+    root.setProperty("--gfmv-dock-right", "0px");
+    panel.style.cssText = "";
+    if (mode === "float") {
+      const w = clamp(toc.w, 200, Math.max(200, vw - 16));
+      const h = clamp(toc.h, 160, Math.max(160, vh - 16));
+      const x = clamp(toc.x == null ? vw - w - 72 : toc.x, 0, Math.max(0, vw - w));
+      const y = clamp(toc.y, 0, Math.max(0, vh - 40));
+      Object.assign(panel.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+    } else {
+      const width = clamp(toc.width, 160, Math.max(160, Math.min(640, vw * 0.6)));
+      panel.style.width = width + "px";
+      if (mode === "right") panel.style.right = scrollbar + "px";
+      if (toc.visible) root.setProperty("--gfmv-dock-" + mode, width + "px");
+    }
+  }
+
+  function setTocVisible(visible) {
+    toc.visible = visible;
+    saveToc();
+    layoutToc();
+    if (visible) setActive(activeId);
+  }
+
+  function renderToc() {
+    if (!listEl) return;
+    const q = filterEl.value.trim().toLowerCase();
+    const minLevel = items.reduce((m, i) => Math.min(m, i.level), 6);
+    listEl.textContent = "";
+    let shown = 0;
+    for (const item of items) {
+      if (q && !item.text.toLowerCase().includes(q)) continue;
+      const li = document.createElement("li");
+      li.dataset.id = item.id;
+      li.textContent = item.text || "(untitled)";
+      li.title = item.text;
+      li.className = (item.level === minLevel ? "top" : "") + (item.id === activeId ? " active" : "");
+      li.style.paddingLeft = 12 + (q ? 0 : (item.level - minLevel) * 14) + "px";
+      listEl.appendChild(li);
+      shown++;
+    }
+    emptyEl.style.display = shown ? "none" : "block";
+    emptyEl.textContent = items.length ? "No matching headings" : "No headings";
+  }
+
+  function setActive(id) {
+    activeId = id;
+    if (!listEl) return;
+    for (const li of listEl.children) {
+      const on = li.dataset.id === id;
+      li.classList.toggle("active", on);
+      if (on && toc.visible) {
+        const r = li.getBoundingClientRect(), box = listEl.getBoundingClientRect();
+        if (r.top < box.top || r.bottom > box.bottom) li.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
 
   function publishToc() {
     headings = [...content().querySelectorAll("h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]")];
-    const items = headings.map((h) => ({
+    items = headings.map((h) => ({
       id: h.id,
       level: Number(h.tagName.substring(1)),
       text: h.textContent.trim(),
     }));
     activeId = null;
-    send({ cmd: "toc", items });
+    renderToc();
+    layoutToc(); // the scrollbar may have appeared or gone
     updateActive();
   }
 
@@ -150,10 +326,7 @@
       if (h.getBoundingClientRect().top <= 24) current = h.id;
       else break;
     }
-    if (current !== activeId) {
-      activeId = current;
-      send({ cmd: "active", id: current });
-    }
+    if (current !== activeId) setActive(current);
   }
 
   let scrollQueued = false;
@@ -271,27 +444,26 @@
   document.addEventListener("keydown", (ev) => {
     const key = ev.key.toLowerCase();
     const ctrl = ev.ctrlKey && !ev.altKey;
+    if (ctrl && key === "t") {
+      ev.preventDefault();
+      if (panel) setTocVisible(!toc.visible);
+      return;
+    }
     let cmd = null;
     if (ctrl && key === "o") cmd = "open-dialog";
-    else if (ctrl && key === "t") cmd = "toggle-toc";
     else if (ctrl && key === "w") cmd = "close";
     else if (key === "f5" || (ctrl && key === "r")) cmd = "reload";
-    else if (key === "escape") cmd = "escape";
     if (cmd) {
       ev.preventDefault();
       send({ cmd });
     }
   });
 
-  function tocState(visible) {
-    const btn = document.getElementById("gfmv-toc-btn");
-    if (btn) btn.setAttribute("aria-pressed", String(!!visible));
-  }
-
-  window.__gfmv = { update, scrollToId, status, tocState };
+  window.__gfmv = { update, scrollToId, status };
 
   function start() {
     if (!content()) return;
+    buildPanel();
     const hashId = initialHash();
     enhance(() => { if (hashId) scrollToId(hashId); });
   }

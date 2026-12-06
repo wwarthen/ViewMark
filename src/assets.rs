@@ -24,7 +24,6 @@ const VIEWER_CSS: &str = include_str!("../assets/viewer.css");
 pub fn get(name: &str) -> Option<(Cow<'static, [u8]>, &'static str)> {
     let js = "text/javascript; charset=utf-8";
     let css = "text/css; charset=utf-8";
-    let html = "text/html; charset=utf-8";
     let s = |text: &'static str| Cow::Borrowed(text.as_bytes());
     Some(match name {
         "github-markdown.css" => (s(GITHUB_CSS), css),
@@ -44,8 +43,6 @@ pub fn get(name: &str) -> Option<(Cow<'static, [u8]>, &'static str)> {
         "highlight.min.js" => (s(include_str!("../assets/vendor/highlight.min.js")), js),
         "mermaid.min.js" => (s(include_str!("../assets/vendor/mermaid.min.js")), js),
         "tex-svg-full.js" => (s(include_str!("../assets/vendor/tex-svg-full.js")), js),
-        "toc.html" => (s(include_str!("../assets/toc.html")), html),
-        "toc.js" => (s(include_str!("../assets/toc.js")), js),
         _ => return None,
     })
 }
@@ -85,15 +82,17 @@ pub fn escape_html(text: &str) -> String {
 }
 
 /// Wraps rendered Markdown (or the welcome screen) in the full viewer page.
-pub fn page(title: &str, body_html: &str, status: &str, toc_button: Option<bool>) -> String {
+pub fn page(title: &str, body_html: &str, status: &str, is_document: bool) -> String {
     let status_class = if status.is_empty() { "" } else { " class=\"visible\"" };
-    let button = match toc_button {
-        Some(pressed) => format!(
-            r#"<button id="gfmv-toc-btn" data-cmd="toggle-toc" aria-pressed="{pressed}" title="Table of contents (Ctrl+T)" aria-label="Table of contents">{}</button>"#,
+    // The contents panel is built by viewer.js; documents get its toggle button.
+    let button = if is_document {
+        format!(
+            r#"<button id="gfmv-toc-btn" aria-pressed="false" title="Table of contents (Ctrl+T)" aria-label="Table of contents">{}</button>"#,
             include_str!("../assets/octicons/list-unordered-16.svg")
                 .replacen("<svg ", "<svg class=\"octicon\" aria-hidden=\"true\" ", 1)
-        ),
-        None => String::new(),
+        )
+    } else {
+        String::new()
     };
     format!(
         r#"<!DOCTYPE html>
@@ -151,5 +150,5 @@ pub fn welcome(registered: bool) -> String {
 </table>
 </div>"#
     );
-    page("GFM Viewer", &body, "", None)
+    page("GFM Viewer", &body, "", false)
 }

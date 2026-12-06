@@ -18,9 +18,12 @@ contents window.
 - **Live refresh.** The file's folder is watched, so saves from any editor (including ones
   that save by renaming a temporary file) update the view in place without losing the scroll
   position. If you are at the bottom of the document, the view stays at the bottom.
-- **Table of contents.** A floating window lists the headings. It opens with the first
-  document and is toggled by the button at the top right of the page or <kbd>Ctrl</kbd>+<kbd>T</kbd>. It highlights the section you are reading, jumps to a heading when clicked, and has
-  a filter box. Its position and visibility are remembered.
+- **Table of contents.** A contents panel lists the headings. It can be docked on the left
+  or right as a sidebar (drag the divider to resize it) or float over the page (drag its
+  header to move it, the corner to resize it); the buttons in its header switch between these.
+  Toggle it with the button at the top right of the page or <kbd>Ctrl</kbd>+<kbd>T</kbd>. It
+  highlights the section you are reading, jumps to a heading when clicked, has a filter box,
+  and remembers its layout.
 - **Links.** Relative links to other Markdown files open in the viewer (including `#heading`
   fragments). Links to folders open their README. Web links open in your browser. As on GitHub,
   a link or image path starting with `/` resolves from the root of the git repository.
@@ -95,8 +98,7 @@ fixes it; until then, load the build environment into the current PowerShell fir
 | `src/assets.rs` | Embedded web assets, page templates, content security policy |
 | `src/shell.rs` | Explorer registration, open dialog, opening links |
 | `src/settings.rs` | Saved window positions |
-| `assets/viewer.js` | Page script: anchors, alert icons, highlighting, Mermaid, math, scroll keeping |
-| `assets/toc.html`, `assets/toc.js` | Table of contents window |
+| `assets/viewer.js` | Page script: anchors, alert icons, highlighting, Mermaid, math, scroll keeping, contents panel |
 | `assets/vendor/` | Third-party web assets (see below) |
 | `samples/` | Test documents covering every feature |
 | `tools/make-icon.ps1` | Regenerates `assets/app.ico` |

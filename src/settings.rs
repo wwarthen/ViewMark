@@ -16,8 +16,6 @@ pub struct Rect {
 pub struct Settings {
     pub main: Option<Rect>,
     pub maximized: bool,
-    pub toc: Option<Rect>,
-    pub toc_visible: bool,
     pub last_dir: Option<PathBuf>,
 }
 
@@ -38,15 +36,11 @@ fn rect_to(r: Option<Rect>) -> Value {
 
 impl Settings {
     pub fn load() -> Self {
-        // The contents window is shown until the user closes it.
-        let first_run = Settings { toc_visible: true, ..Self::default() };
-        let Ok(text) = std::fs::read_to_string(file()) else { return first_run };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else { return first_run };
+        let Ok(text) = std::fs::read_to_string(file()) else { return Self::default() };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { return Self::default() };
         Settings {
             main: rect_from(&v["main"]),
             maximized: v["maximized"].as_bool().unwrap_or(false),
-            toc: rect_from(&v["toc"]),
-            toc_visible: v["tocVisible"].as_bool().unwrap_or(true),
             last_dir: v["lastDir"].as_str().map(PathBuf::from),
         }
     }
@@ -55,8 +49,6 @@ impl Settings {
         let v = json!({
             "main": rect_to(self.main),
             "maximized": self.maximized,
-            "toc": rect_to(self.toc),
-            "tocVisible": self.toc_visible,
             "lastDir": self.last_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
         });
         let path = file();
