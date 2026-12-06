@@ -283,7 +283,12 @@
     }
   });
 
-  window.__gfmv = { update, scrollToId, status };
+  function tocState(visible) {
+    const btn = document.getElementById("gfmv-toc-btn");
+    if (btn) btn.setAttribute("aria-pressed", String(!!visible));
+  }
+
+  window.__gfmv = { update, scrollToId, status, tocState };
 
   function start() {
     if (!content()) return;

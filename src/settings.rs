@@ -38,13 +38,15 @@ fn rect_to(r: Option<Rect>) -> Value {
 
 impl Settings {
     pub fn load() -> Self {
-        let Ok(text) = std::fs::read_to_string(file()) else { return Self::default() };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else { return Self::default() };
+        // The contents window is shown until the user closes it.
+        let first_run = Settings { toc_visible: true, ..Self::default() };
+        let Ok(text) = std::fs::read_to_string(file()) else { return first_run };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { return first_run };
         Settings {
             main: rect_from(&v["main"]),
             maximized: v["maximized"].as_bool().unwrap_or(false),
             toc: rect_from(&v["toc"]),
-            toc_visible: v["tocVisible"].as_bool().unwrap_or(false),
+            toc_visible: v["tocVisible"].as_bool().unwrap_or(true),
             last_dir: v["lastDir"].as_str().map(PathBuf::from),
         }
     }

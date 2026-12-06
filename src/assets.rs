@@ -85,8 +85,16 @@ pub fn escape_html(text: &str) -> String {
 }
 
 /// Wraps rendered Markdown (or the welcome screen) in the full viewer page.
-pub fn page(title: &str, body_html: &str, status: &str) -> String {
+pub fn page(title: &str, body_html: &str, status: &str, toc_button: Option<bool>) -> String {
     let status_class = if status.is_empty() { "" } else { " class=\"visible\"" };
+    let button = match toc_button {
+        Some(pressed) => format!(
+            r#"<button id="gfmv-toc-btn" data-cmd="toggle-toc" aria-pressed="{pressed}" title="Table of contents (Ctrl+T)" aria-label="Table of contents">{}</button>"#,
+            include_str!("../assets/octicons/list-unordered-16.svg")
+                .replacen("<svg ", "<svg class=\"octicon\" aria-hidden=\"true\" ", 1)
+        ),
+        None => String::new(),
+    };
     format!(
         r#"<!DOCTYPE html>
 <html>
@@ -102,6 +110,7 @@ pub fn page(title: &str, body_html: &str, status: &str) -> String {
 <script src="/__gfmv/viewer.js" defer></script>
 </head>
 <body>
+{button}
 <div id="gfmv-status"{status_class}>{status}</div>
 <article class="markdown-body" id="content">
 {body_html}
@@ -142,5 +151,5 @@ pub fn welcome(registered: bool) -> String {
 </table>
 </div>"#
     );
-    page("GFM Viewer", &body, "")
+    page("GFM Viewer", &body, "", None)
 }

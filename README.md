@@ -13,13 +13,13 @@ contents window.
   ([github-markdown-css](https://github.com/sindresorhus/github-markdown-css)) and follows the
   Windows light or dark theme.
 - **Code, diagrams and math.** Code blocks are highlighted with highlight.js using GitHub's
-  themes, ` ```mermaid ` blocks are drawn with Mermaid, and `$â€¦$`, `$$â€¦$$` and ` ```math `
+  themes, ` ```mermaid ` blocks are drawn with Mermaid, and `$Ã¢â‚¬Â¦$`, `$$Ã¢â‚¬Â¦$$` and ` ```math `
   are typeset with MathJax, all offline.
 - **Live refresh.** The file's folder is watched, so saves from any editor (including ones
   that save by renaming a temporary file) update the view in place without losing the scroll
   position. If you are at the bottom of the document, the view stays at the bottom.
-- **Table of contents.** <kbd>Ctrl</kbd>+<kbd>T</kbd> opens a floating window listing the
-  headings. It highlights the section you are reading, jumps to a heading when clicked, and has
+- **Table of contents.** A floating window lists the headings. It opens with the first
+  document and is toggled by the button at the top right of the page or <kbd>Ctrl</kbd>+<kbd>T</kbd>. It highlights the section you are reading, jumps to a heading when clicked, and has
   a filter box. Its position and visibility are remembered.
 - **Links.** Relative links to other Markdown files open in the viewer (including `#heading`
   fragments). Links to folders open their README. Web links open in your browser. As on GitHub,
@@ -36,7 +36,7 @@ contents window.
 gfmviewer.exe path\to\README.md
 ```
 
-Or start it without arguments and use **Open a Markdown fileâ€¦**, or drop a file on the window.
+Or start it without arguments and use **Open a Markdown fileÃ¢â‚¬Â¦**, or drop a file on the window.
 
 | Shortcut | Action |
 | --- | --- |

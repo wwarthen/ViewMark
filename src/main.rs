@@ -49,6 +49,8 @@ struct Doc {
     url_path: String,
     /// HTML last sent to the page, so unchanged saves do not cause a refresh.
     last_html: Option<String>,
+    /// Whether the contents window is showing, for the page's toolbar button.
+    toc_visible: bool,
 }
 
 type SharedDoc = Arc<Mutex<Doc>>;
@@ -175,7 +177,7 @@ fn handle_request(doc: &SharedDoc, request: &Request<Vec<u8>>) -> Response<Cow<'
         && path == doc.url_path {
             let (html, status) = render_document(&doc_path);
             let title = doc_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let page = assets::page(&title, &html, &status);
+            let page = assets::page(&title, &html, &status, Some(doc.toc_visible));
             doc.last_html = Some(html);
             return respond(StatusCode::OK, "text/html; charset=utf-8", Cow::Owned(page.into_bytes()));
         }
@@ -197,6 +199,8 @@ struct App {
     toc_window: Window,
     toc_view: WebView,
     toc_ready: bool,
+    /// Whether the contents window is currently shown (tao can report a never-shown window as visible).
+    toc_shown: bool,
     toc_items: String,
     toc_active: String,
     watcher: Option<notify::RecommendedWatcher>,
@@ -246,6 +250,9 @@ impl App {
         self.toc_items = "[]".into();
         self.toc_active = "null".into();
         self.push_toc();
+        if self.settings.toc_visible && !self.toc_shown {
+            self.set_toc_visible(true);
+        }
         let fragment = if hash.is_empty() { String::new() } else { format!("#{hash}") };
         let _ = self.main_view.load_url(&format!("{ORIGIN}{url_path}{fragment}"));
         self.set_title();
@@ -331,13 +338,34 @@ impl App {
     }
 
     fn set_toc_visible(&mut self, visible: bool) {
-        self.toc_window.set_visible(visible);
         if visible {
-            self.toc_window.set_focus();
-        } else {
-            self.main_window.set_focus();
+            self.ensure_toc_on_screen();
         }
+        self.toc_window.set_visible(visible);
+        self.toc_shown = visible;
+        // Keep the keyboard in the document so scrolling keys keep working.
+        self.main_window.set_focus();
         self.settings.toc_visible = visible;
+        self.doc.lock().unwrap().toc_visible = visible;
+        let _ = self
+            .main_view
+            .evaluate_script(&format!("window.__gfmv && __gfmv.tocState({visible});"));
+    }
+
+    /// Moves the contents window next to the main window if it is not on any monitor
+    /// (for example after a monitor was disconnected).
+    fn ensure_toc_on_screen(&self) {
+        let Some(r) = window_rect(&self.toc_window) else { return };
+        let visible = self.main_window.available_monitors().any(|m| {
+            let (p, s) = (m.position(), m.size());
+            r.x + 40 < p.x + s.width as i32
+                && r.x + r.w as i32 - 40 > p.x
+                && r.y >= p.y - 8
+                && r.y + 40 < p.y + s.height as i32
+        });
+        if !visible {
+            self.toc_window.set_outer_position(default_toc_position(&self.main_window));
+        }
     }
 
     fn open_dialog(&mut self) {
@@ -442,7 +470,7 @@ impl App {
                 let _ = self.main_view.evaluate_script(&format!("__gfmv.scrollToId({id});"));
             }
             (_, "toggle-toc") => {
-                let visible = !self.toc_window.is_visible();
+                let visible = !self.toc_shown;
                 self.set_toc_visible(visible);
             }
             _ => {}
@@ -456,11 +484,21 @@ impl App {
                 self.settings.main = Some(r);
             }
         if let Some(r) = window_rect(&self.toc_window)
-            && self.toc_window.is_visible() {
+            && self.toc_shown {
                 self.settings.toc = Some(r);
             }
         self.settings.save();
     }
+}
+
+/// Top right of the main window's content area, clear of the page's contents button.
+fn default_toc_position(main: &Window) -> PhysicalPosition<i32> {
+    let Ok(pos) = main.outer_position() else { return PhysicalPosition::new(100, 100) };
+    let scale = main.scale_factor();
+    let width = main.outer_size().width as i32;
+    let x = pos.x + width - (340.0 * scale) as i32;
+    let y = pos.y + (100.0 * scale) as i32;
+    PhysicalPosition::new(x.max(pos.x), y)
 }
 
 fn window_rect(window: &Window) -> Option<Rect> {
@@ -574,13 +612,7 @@ fn main() {
             toc_builder = toc_builder.with_position(PhysicalPosition::new(r.x, r.y));
         }
         None => {
-            if let Ok(pos) = main_window.outer_position() {
-                let scale = main_window.scale_factor();
-                let width = main_window.outer_size().width as i32;
-                let x = pos.x + width - (330.0 * scale) as i32;
-                let y = pos.y + (90.0 * scale) as i32;
-                toc_builder = toc_builder.with_position(PhysicalPosition::new(x.max(pos.x), y));
-            }
+            toc_builder = toc_builder.with_position(default_toc_position(&main_window));
         }
     }
     let toc_window = toc_builder.build(&event_loop).expect("create contents window");
@@ -621,6 +653,7 @@ fn main() {
         toc_window,
         toc_view,
         toc_ready: false,
+        toc_shown: false,
         toc_items: "[]".into(),
         toc_active: "null".into(),
         watcher: None,
@@ -628,12 +661,9 @@ fn main() {
         read_retries: 0,
         settings,
     };
+    // The contents window opens with the first document (it would be empty before that).
     if let Some(path) = initial {
         app.open_document(path, "");
-    }
-    if app.settings.toc_visible {
-        app.toc_window.set_visible(true);
-        app.main_window.set_focus();
     }
 
     event_loop.run(move |event, _target, control_flow| {
