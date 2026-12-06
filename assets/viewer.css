@@ -131,6 +131,10 @@ body { background-color: #ffffff; }
 
 /* Welcome screen. */
 .welcome { text-align: center; padding-top: 48px; }
+.welcome .app-icon { display: block; margin: 0 auto 16px; }
+/* The dark tile needs an edge to stand apart from the dark page. */
+@media (prefers-color-scheme: dark) { .welcome .app-icon rect:first-child { stroke: #3d444d; stroke-width: 1; } }
+.markdown-body .welcome h1 { margin-top: 0; }
 .welcome .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 24px 0; }
 .welcome button {
   font: 500 14px "Segoe UI", sans-serif; padding: 6px 16px; border-radius: 6px; cursor: pointer;

@@ -185,6 +185,17 @@ pub fn page(title: &str, body_html: &str, status: &str, is_document: bool) -> St
     )
 }
 
+/// The app icon (as drawn at large sizes by tools/make-icon.ps1), for the welcome screen.
+const APP_ICON_SVG: &str = r##"<svg class="app-icon" width="96" height="96" viewBox="0 0 64 64" aria-hidden="true">
+<rect x="2" y="2" width="60" height="60" rx="12" fill="#1f2328"/>
+<g stroke="#ffffff" stroke-width="4" stroke-linecap="round">
+<line x1="16" y1="12" x2="13" y2="30"/><line x1="25" y1="12" x2="22" y2="30"/>
+<line x1="10" y1="18" x2="28" y2="18"/><line x1="9" y1="25" x2="27" y2="25"/>
+</g>
+<rect x="33" y="15" width="21" height="7" rx="3.5" fill="#4493f8"/>
+<g fill="#9198a1"><rect x="10" y="37" width="44" height="4.5" rx="2.25"/><rect x="10" y="45" width="38" height="4.5" rx="2.25"/><rect x="10" y="53" width="28" height="4.5" rx="2.25"/></g>
+</svg>"##;
+
 pub fn welcome(registered: bool) -> String {
     let register_button = if registered {
         r#"<button data-cmd="unregister">Remove from Explorer menu</button>"#
@@ -193,6 +204,7 @@ pub fn welcome(registered: bool) -> String {
     };
     let body = format!(
         r#"<div class="welcome">
+{APP_ICON_SVG}
 <h1>GFM Viewer</h1>
 <p class="hint">View Markdown files exactly as GitHub renders them. The view refreshes whenever the file changes.</p>
 <div class="actions">
