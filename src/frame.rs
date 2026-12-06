@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use tao::event_loop::EventLoopProxy;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
-    DWMSBT_MAINWINDOW, DWMWA_CAPTION_BUTTON_BOUNDS, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmDefWindowProc,
+    DWMSBT_TABBEDWINDOW, DWMWA_CAPTION_BUTTON_BOUNDS, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmDefWindowProc,
     DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
@@ -51,13 +51,18 @@ pub fn attach(hwnd: HWND, proxy: EventLoopProxy<UserEvent>) {
     unsafe {
         SetWindowSubclass(hwnd, Some(subclass_proc), 1, data);
         SetPropW(hwnd, prop.as_ptr(), 1 as _);
-        let backdrop = DWMSBT_MAINWINDOW;
+        // Mica Alt, the backdrop Windows uses for tabbed windows such as Notepad.
+        let backdrop = DWMSBT_TABBEDWINDOW;
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE as u32,
             &backdrop as *const _ as _,
             std::mem::size_of_val(&backdrop) as u32,
         );
+        // Like Notepad, keep the backdrop under the caption buttons even when Windows is set
+        // to show the accent color on title bars.
+        let none = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR as u32, &none as *const _ as _, 4);
         // "Sheet of glass": the backdrop shows wherever the window draws nothing.
         let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
         DwmExtendFrameIntoClientArea(hwnd, &margins);
@@ -84,19 +89,6 @@ pub fn set_dark(hwnd: HWND, dark: bool) {
             std::mem::size_of_val(&value) as u32,
         );
     }
-}
-
-/// The accent color as "#rrggbb" when Windows is set to show it on title bars.
-pub fn title_bar_accent() -> Option<String> {
-    let key = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Microsoft\Windows\DWM")
-        .ok()?;
-    let prevalence: u32 = key.get_value("ColorPrevalence").ok()?;
-    if prevalence == 0 {
-        return None;
-    }
-    let abgr: u32 = key.get_value("AccentColor").ok()?;
-    Some(format!("#{:02x}{:02x}{:02x}", abgr & 0xFF, (abgr >> 8) & 0xFF, (abgr >> 16) & 0xFF))
 }
 
 /// Thickness of the (invisible) resize border at the top of the window.

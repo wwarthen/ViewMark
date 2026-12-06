@@ -129,27 +129,9 @@
     strip.addEventListener("wheel", (ev) => { strip.scrollLeft += ev.deltaY || ev.deltaX; }, { passive: true });
   }
 
-  function luminance(hex) {
-    const n = parseInt(hex.slice(1), 16);
-    const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => {
-      v /= 255;
-      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-    });
-    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-  }
-
-  // Title bar state from the app: accent color (when Windows shows it on title bars and the
-  // window is active), whether the window is active, and the top resize band height.
+  // Title bar state from the app: whether the window is active and the top resize band height.
   function setFrame(state) {
-    const body = document.body;
-    body.classList.toggle("inactive", !state.active);
-    if (state.accent) {
-      body.style.setProperty("--strip-text", luminance(state.accent) > 0.4 ? "#000000" : "#ffffff");
-      body.style.setProperty("--hover", luminance(state.accent) > 0.4 ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.12)");
-    } else {
-      body.style.removeProperty("--strip-text");
-      body.style.removeProperty("--hover");
-    }
+    document.body.classList.toggle("inactive", !state.active);
     const grip = document.getElementById("grip");
     if (grip) grip.style.height = (state.grip || 0) + "px";
   }
@@ -161,6 +143,13 @@
       return [r.left, r.top, r.right, r.bottom];
     });
     send({ cmd: "menu-layout", rects });
+  }
+
+  // The row's exact height in CSS pixels. The page's own viewport is rounded up to whole
+  // pixels, which would push the bottom line out of view at some scales.
+  function setHeight(px) {
+    document.body.style.height = px + "px";
+    reportLayout();
   }
 
   function setOpen(index) {
@@ -180,7 +169,7 @@
     reportLayout();
   }
 
-  window.__chrome = { setTabs, setOpen, reportLayout, setFrame };
+  window.__chrome = { setTabs, setOpen, setHeight, reportLayout, setFrame };
   if (part === "tabs") startTabs(); else startMenubar();
   send({ cmd: "chrome-ready", part });
 })();

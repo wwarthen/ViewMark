@@ -24,9 +24,9 @@ opens documents in tabs.
   Toggle it with the button at the top right of the page or <kbd>Ctrl</kbd>+<kbd>T</kbd>. It
   highlights the section you are reading, jumps to a heading when clicked, has a filter box,
   and remembers its layout.
-- **Tabs.** Open documents are tabs in the title bar, in the style of Windows 11 Notepad,
-  over the Mica backdrop (or your accent color, if Windows shows it on title bars). The tab strip
-  and menus follow the light or dark theme. Each tab refreshes on its own. Drag tabs to reorder
+- **Tabs.** Open documents are tabs in the title bar, with the same height, Mica Alt
+  backdrop and colors as Windows 11 Notepad. The tab strip and menus follow the light or dark
+  theme. Each tab refreshes on its own. Drag tabs to reorder
   them; middle-click closes one. Files opened from File Explorer join the window that is already
   open (start with `--new-window` to get a separate one).
 - **Links.** Relative links to other Markdown files open in the viewer (including `#heading`

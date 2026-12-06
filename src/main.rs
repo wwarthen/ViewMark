@@ -241,9 +241,10 @@ enum Target {
     NewTab,
 }
 
-/// Height of the tab strip and of the menu row, in logical pixels.
-const TITLE_HEIGHT: f64 = 40.0;
-const MENU_HEIGHT: f64 = 36.0;
+/// Height of the tab strip and of the menu row (with its bottom line) in logical pixels,
+/// as in Windows 11 Notepad.
+const TITLE_HEIGHT: f64 = 41.0;
+const MENU_HEIGHT: f64 = 33.0;
 
 struct App {
     proxy: EventLoopProxy<UserEvent>,
@@ -305,29 +306,29 @@ impl App {
         let (w, h) = (size.width as i32, size.height as i32);
         let scale = self.window.scale_factor();
         let buttons = frame::caption_buttons(hwnd);
-        // The tab strip is exactly as tall as the caption buttons: Windows colors that band
-        // when "Show accent color on title bars" is on.
-        let title_h = buttons.map_or((TITLE_HEIGHT * scale).round() as i32, |b| b.bottom);
+        let hidden = frame::hidden_top(hwnd);
+        let title_h = (hidden + (TITLE_HEIGHT * scale).round() as i32).max(buttons.map_or(0, |b| b.bottom));
         let tabs_right = buttons.map_or(w - (140.0 * scale) as i32, |b| b.left);
         let menu_h = (MENU_HEIGHT * scale).round() as i32;
         frame::TITLE_HEIGHT.store(title_h, std::sync::atomic::Ordering::Relaxed);
         self.menu_top = title_h;
         self.doc_top = title_h + menu_h;
-        let hidden = frame::hidden_top(hwnd);
         let _ = self.tabs_view.set_bounds(bounds(0, hidden, tabs_right, title_h - hidden));
         let _ = self.menu_view.set_bounds(bounds(0, title_h, w, menu_h));
+        let _ = self
+            .menu_view
+            .evaluate_script(&format!("window.__chrome && __chrome.setHeight({});", menu_h as f64 / scale));
         for tab in &self.tabs {
             let _ = tab.view.set_bounds(bounds(0, self.doc_top, w, h - self.doc_top));
         }
         self.update_frame();
     }
 
-    /// Tells the tab strip how to draw itself: the accent color when the window is active and
-    /// Windows shows accent colors on title bars, and the height of the top resize band.
+    /// Tells the tab strip whether the window is active (inactive tabs are dimmed) and how
+    /// tall the top resize band is.
     fn update_frame(&self) {
-        let accent = if self.window_active { frame::title_bar_accent() } else { None };
         let grip = frame::top_inset(self.hwnd()) as f64 / self.window.scale_factor();
-        let state = serde_json::json!({ "accent": accent, "active": self.window_active, "grip": grip });
+        let state = serde_json::json!({ "active": self.window_active, "grip": grip });
         let _ = self.tabs_view.evaluate_script(&format!("window.__chrome && __chrome.setFrame({state});"));
     }
 
@@ -690,6 +691,8 @@ impl App {
                 if source == Source::Tabs {
                     self.update_tabs();
                     self.update_frame();
+                } else {
+                    self.layout();
                 }
             }
             "resize-top" => {
