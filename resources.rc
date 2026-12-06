@@ -14,12 +14,12 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "GFM Viewer"
-      VALUE "ProductName", "GFM Viewer"
+      VALUE "FileDescription", "ViewMark"
+      VALUE "ProductName", "ViewMark"
       VALUE "FileVersion", "0.1.0"
       VALUE "ProductVersion", "0.1.0"
-      VALUE "OriginalFilename", "gfmviewer.exe"
-      VALUE "InternalName", "gfmviewer"
+      VALUE "OriginalFilename", "viewmark.exe"
+      VALUE "InternalName", "viewmark"
     END
   END
   BLOCK "VarFileInfo"

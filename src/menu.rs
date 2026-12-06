@@ -146,7 +146,7 @@ impl Menu {
         let help = popup(bar, "&Help");
         item(help, SHORTCUTS, "&Keyboard Shortcuts");
         separator(help);
-        item(help, ABOUT, "&About GFM Viewer");
+        item(help, ABOUT, "&About ViewMark");
 
         Menu { bar }
     }

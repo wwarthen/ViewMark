@@ -1,4 +1,4 @@
-// GFM Viewer page script: post-processes comrak output to match github.com
+// ViewMark page script: post-processes comrak output to match github.com
 // (heading anchors, alert icons, syntax highlighting, Mermaid, math), keeps the
 // scroll position across live reloads, and reports the outline to the TOC window.
 (function () {
@@ -6,7 +6,7 @@
 
   const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
   const content = () => document.getElementById("content");
-  const icons = window.__GFMV_ICONS || {};
+  const icons = window.__VIEWMARK_ICONS || {};
   const dark = window.matchMedia("(prefers-color-scheme: dark)");
 
   // ---- Lazy loading of the large libraries -------------------------------------------
@@ -16,7 +16,7 @@
       loaded[name] = new Promise((resolve, reject) => {
         if (before) before();
         const s = document.createElement("script");
-        s.src = "/__gfmv/" + name;
+        s.src = "/__viewmark/" + name;
         s.onload = resolve;
         s.onerror = () => reject(new Error("failed to load " + name));
         document.head.appendChild(s);
@@ -74,7 +74,7 @@
     await loadScript("mermaid.min.js");
     const draw = (theme, source) => {
       mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme });
-      return mermaid.render("gfmv-mermaid-" + ++mermaidSeq, source);
+      return mermaid.render("viewmark-mermaid-" + ++mermaidSeq, source);
     };
     for (const code of blocks) {
       const pre = code.parentElement;
@@ -139,7 +139,7 @@
   // An in-page panel listing the headings. It can float (drag the header, resize from the
   // corner) or dock to the left or right edge as a sidebar with a draggable divider.
   // Its state is kept in localStorage, which WebView2 stores in the user's profile.
-  const TOC_KEY = "gfmv.toc";
+  const TOC_KEY = "viewmark.toc";
   const toc = Object.assign(
     { visible: true, mode: "right", width: 280, x: null, y: 72, w: 300, h: 460 },
     (() => { try { return JSON.parse(localStorage.getItem(TOC_KEY)) || {}; } catch (_) { return {}; } })()
@@ -159,10 +159,10 @@
   let activeId = null;
 
   function buildPanel() {
-    tocButton = document.getElementById("gfmv-toc-btn");
+    tocButton = document.getElementById("viewmark-toc-btn");
     if (!tocButton || panel) return; // only document pages have a contents panel
     panel = document.createElement("aside");
-    panel.id = "gfmv-toc";
+    panel.id = "viewmark-toc";
     panel.setAttribute("aria-label", "Table of contents");
     panel.innerHTML =
       '<div class="toc-header"><span class="toc-title">Contents</span><div class="toc-tools">' +
@@ -227,14 +227,14 @@
       if (ev.button !== 0 || (accept && !accept(ev))) return;
       ev.preventDefault();
       el.setPointerCapture(ev.pointerId);
-      document.documentElement.classList.add("gfmv-dragging");
+      document.documentElement.classList.add("viewmark-dragging");
       move(ev, true);
       const onMove = (e) => move(e, false);
       const onUp = () => {
         el.removeEventListener("pointermove", onMove);
         el.removeEventListener("pointerup", onUp);
         el.removeEventListener("pointercancel", onUp);
-        document.documentElement.classList.remove("gfmv-dragging");
+        document.documentElement.classList.remove("viewmark-dragging");
         saveToc();
       };
       el.addEventListener("pointermove", onMove);
@@ -257,10 +257,10 @@
     panel.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
     tocButton.setAttribute("aria-pressed", String(toc.visible));
     reportToc(mode);
-    root.setProperty("--gfmv-dock-left", "0px");
-    root.setProperty("--gfmv-dock-right", "0px");
+    root.setProperty("--viewmark-dock-left", "0px");
+    root.setProperty("--viewmark-dock-right", "0px");
     // Keeps the contents button clear of the document's scrollbar.
-    root.setProperty("--gfmv-scrollbar", (document.body.offsetWidth - document.body.clientWidth) + "px");
+    root.setProperty("--viewmark-scrollbar", (document.body.offsetWidth - document.body.clientWidth) + "px");
     panel.style.cssText = "";
     if (mode === "float") {
       const w = clamp(toc.w, 200, Math.max(200, vw - 16));
@@ -272,7 +272,7 @@
       const width = clamp(toc.width, 160, Math.max(160, Math.min(640, vw * 0.6)));
       panel.style.width = width + "px";
       if (mode === "right") panel.style.right = scrollbar + "px";
-      if (toc.visible) root.setProperty("--gfmv-dock-" + mode, width + "px");
+      if (toc.visible) root.setProperty("--viewmark-dock-" + mode, width + "px");
     }
   }
 
@@ -426,7 +426,7 @@
   }
 
   function status(text) {
-    let bar = document.getElementById("gfmv-status");
+    let bar = document.getElementById("viewmark-status");
     if (!bar) return;
     bar.textContent = text || "";
     bar.classList.toggle("visible", !!text);
@@ -514,7 +514,7 @@
       return;
     }
     // Tabs.
-    const ids = window.__GFMV_MENU_IDS || {};
+    const ids = window.__VIEWMARK_MENU_IDS || {};
     let id = null;
     if (ctrl && key === "tab") id = ev.shiftKey ? ids.PREV_TAB : ids.NEXT_TAB;
     else if (ctrl && key === "pagedown") id = ids.NEXT_TAB;
@@ -539,7 +539,7 @@
     }
   });
 
-  window.__gfmv = { update, scrollToId, status, toc: tocCommand };
+  window.__viewmark = { update, scrollToId, status, toc: tocCommand };
 
   function start() {
     if (!content()) return;

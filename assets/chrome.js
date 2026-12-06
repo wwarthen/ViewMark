@@ -1,11 +1,11 @@
-// GFM Viewer title bar pages: the tab strip (in the title bar) and the menu row below it.
+// ViewMark title bar pages: the tab strip (in the title bar) and the menu row below it.
 // The app sends state with __chrome.*; user actions go back over IPC.
 (function () {
   "use strict";
 
   const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
   const part = document.body.className;
-  const ids = window.__GFMV_MENU_IDS;
+  const ids = window.__VIEWMARK_MENU_IDS;
 
   // ---- Keyboard shortcuts (the same as in documents) --------------------------------------
   let altAlone = false;

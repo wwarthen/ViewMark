@@ -36,9 +36,9 @@ use crate::UserEvent;
 /// Height of the title bar area (tab strip) in client pixels, kept up to date by the layout.
 pub static TITLE_HEIGHT: AtomicI32 = AtomicI32::new(0);
 
-const PROP: &str = "GFMViewer.MainWindow";
-/// `dwData` of the WM_COPYDATA message that carries file paths ("GFMV").
-const COPYDATA_OPEN: usize = 0x4746_4D56;
+const PROP: &str = "ViewMark.MainWindow";
+/// `dwData` of the WM_COPYDATA message that carries file paths ("VMRK").
+const COPYDATA_OPEN: usize = 0x564D_524B;
 
 fn wide(s: &str) -> Vec<u16> {
     std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
@@ -238,7 +238,7 @@ unsafe extern "system" fn subclass_proc(
     }
 }
 
-/// Hands `paths` to a GFM Viewer window that is already open, so they open as tabs there.
+/// Hands `paths` to a ViewMark window that is already open, so they open as tabs there.
 /// Returns false when there is no such window.
 pub fn send_to_running(paths: &[PathBuf]) -> bool {
     unsafe extern "system" fn find(hwnd: HWND, out: LPARAM) -> i32 {

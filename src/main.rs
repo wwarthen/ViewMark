@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! GFM Viewer: a standalone Windows viewer that renders GitHub Flavored Markdown the way
+//! ViewMark: a standalone Windows viewer that renders GitHub Flavored Markdown the way
 //! github.com does, refreshes when the file changes, and shows a table of contents. Documents
 //! open in tabs drawn in the title bar, in the style of Windows 11 Notepad.
 
@@ -226,7 +226,7 @@ impl Tab {
     }
 
     fn status(&self, msg: &str) {
-        let _ = self.view.evaluate_script(&format!("window.__gfmv && __gfmv.status({});", Value::from(msg)));
+        let _ = self.view.evaluate_script(&format!("window.__viewmark && __viewmark.status({});", Value::from(msg)));
     }
 }
 
@@ -434,8 +434,8 @@ impl App {
             .collect();
         let _ = self.tabs_view.evaluate_script(&format!("window.__chrome && __chrome.setTabs({});", Value::from(list)));
         let title = match self.tab().path() {
-            Some(_) => format!("{} - GFM Viewer", self.tab().title()),
-            None => "GFM Viewer".into(),
+            Some(_) => format!("{} - ViewMark", self.tab().title()),
+            None => "ViewMark".into(),
         };
         self.window.set_title(&title);
     }
@@ -457,7 +457,7 @@ impl App {
                         self.select(i);
                         if !hash.is_empty() {
                             let _ = self.tabs[i].view.evaluate_script(&format!(
-                                "window.__gfmv && __gfmv.scrollToId({});",
+                                "window.__viewmark && __viewmark.scrollToId({});",
                                 Value::from(percent_decode(hash))
                             ));
                         }
@@ -535,7 +535,7 @@ impl App {
                 if !force && doc.last_html.as_deref() == Some(html.as_str()) {
                     return;
                 }
-                let script = format!("window.__gfmv && __gfmv.update({});", Value::String(html.clone()));
+                let script = format!("window.__viewmark && __viewmark.update({});", Value::String(html.clone()));
                 doc.last_html = Some(html);
                 drop(doc);
                 let _ = tab.view.evaluate_script(&script);
@@ -755,7 +755,7 @@ impl App {
             menu::ABOUT => shell::message(
                 self.hwnd(),
                 &format!(
-                    "GFM Viewer {}\n\nViews GitHub Flavored Markdown the way github.com renders it.\n\n\
+                    "ViewMark {}\n\nViews GitHub Flavored Markdown the way github.com renders it.\n\n\
                      Rendering: comrak. Styles: github-markdown-css. Highlighting: highlight.js.\n\
                      Diagrams: Mermaid. Math: MathJax. Display: Microsoft Edge WebView2.",
                     env!("CARGO_PKG_VERSION")
@@ -793,7 +793,7 @@ impl App {
     }
 
     fn page_toc(&self, action: &str) {
-        let _ = self.tab().view.evaluate_script(&format!("window.__gfmv && __gfmv.toc({action:?});"));
+        let _ = self.tab().view.evaluate_script(&format!("window.__viewmark && __viewmark.toc({action:?});"));
     }
 
     /// Opens WebView2's built-in find bar, which is bound to Ctrl+F inside the page.
@@ -837,11 +837,11 @@ impl App {
         match result {
             Ok(()) if register => shell::message(
                 self.hwnd(),
-                "\"View with GFM Viewer\" was added to the File Explorer context menu for Markdown files.\n\n\
-                 On Windows 11 it is under \"Show more options\". GFM Viewer is also listed under \"Open with\".",
+                "\"View with ViewMark\" was added to the File Explorer context menu for Markdown files.\n\n\
+                 On Windows 11 it is under \"Show more options\". ViewMark is also listed under \"Open with\".",
                 false,
             ),
-            Ok(()) => shell::message(self.hwnd(), "GFM Viewer was removed from the File Explorer menus.", false),
+            Ok(()) => shell::message(self.hwnd(), "ViewMark was removed from the File Explorer menus.", false),
             Err(e) => shell::message(self.hwnd(), &format!("Unable to update the registry: {e}"), true),
         }
         self.update_explorer_item();
@@ -959,14 +959,14 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("--register" | "/register") => {
             match shell::register() {
-                Ok(()) => shell::message(std::ptr::null_mut(), "GFM Viewer was added to the File Explorer context menu.", false),
+                Ok(()) => shell::message(std::ptr::null_mut(), "ViewMark was added to the File Explorer context menu.", false),
                 Err(e) => shell::message(std::ptr::null_mut(), &format!("Registration failed: {e}"), true),
             }
             return;
         }
         Some("--unregister" | "/unregister") => {
             match shell::unregister() {
-                Ok(()) => shell::message(std::ptr::null_mut(), "GFM Viewer was removed from the File Explorer menus.", false),
+                Ok(()) => shell::message(std::ptr::null_mut(), "ViewMark was removed from the File Explorer menus.", false),
                 Err(e) => shell::message(std::ptr::null_mut(), &format!("Unregistration failed: {e}"), true),
             }
             return;
@@ -986,7 +986,7 @@ fn main() {
     let icon = Icon::from_resource(1, None).ok();
 
     let mut builder = WindowBuilder::new()
-        .with_title("GFM Viewer")
+        .with_title("ViewMark")
         .with_window_icon(icon.clone())
         .with_taskbar_icon(icon)
         .with_inner_size(LogicalSize::new(1060.0, 860.0))
@@ -1023,7 +1023,7 @@ fn main() {
             shell::message(
                 window.hwnd() as _,
                 &format!(
-                    "GFM Viewer needs the Microsoft Edge WebView2 Runtime, which could not be started:\n{e}\n\n\
+                    "ViewMark needs the Microsoft Edge WebView2 Runtime, which could not be started:\n{e}\n\n\
                      It is included with Windows 10 and 11. If it was removed, install it from\n\
                      https://developer.microsoft.com/microsoft-edge/webview2/"
                 ),

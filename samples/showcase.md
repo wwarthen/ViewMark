@@ -2,10 +2,10 @@
 title: Front matter is hidden, as on GitHub
 ---
 
-# GFM Viewer showcase
+# ViewMark showcase
 
-This file exercises the GitHub Flavored Markdown features that GFM Viewer renders. Open it with
-`gfmviewer samples\showcase.md` and edit it in another program to watch the view refresh.
+This file exercises the GitHub Flavored Markdown features that ViewMark renders. Open it with
+`viewmark samples\showcase.md` and edit it in another program to watch the view refresh.
 
 ## Text formatting
 

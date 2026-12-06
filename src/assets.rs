@@ -5,12 +5,12 @@ use std::borrow::Cow;
 /// Origin the custom `app` protocol is served from inside WebView2.
 pub const ORIGIN: &str = "http://app.localhost";
 /// Path prefix for the viewer's own assets (everything else maps to the document tree).
-pub const PREFIX: &str = "/__gfmv/";
+pub const PREFIX: &str = "/__viewmark/";
 
 /// Content-Security-Policy applied to every page: only the viewer's own scripts may run,
 /// so raw HTML inside a Markdown file can never execute script or reach the IPC bridge.
 pub const CSP: &str = "default-src 'none'; \
-    script-src http://app.localhost/__gfmv/; \
+    script-src http://app.localhost/__viewmark/; \
     style-src 'self' 'unsafe-inline'; \
     img-src * data: blob:; media-src *; font-src 'self' data:; \
     connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -59,7 +59,7 @@ fn light_for_print(css: &str) -> String {
         .replace("@media (prefers-color-scheme: light)", "@media print, (prefers-color-scheme: light)")
 }
 
-/// Octicons used in alert titles, exposed to the page as `window.__GFMV_ICONS`.
+/// Octicons used in alert titles, exposed to the page as `window.__VIEWMARK_ICONS`.
 fn icons_js() -> String {
     let icon = |svg: &str, name: &str| {
         svg.replacen(
@@ -75,10 +75,10 @@ fn icons_js() -> String {
         "warning": icon(include_str!("../assets/octicons/alert-16.svg"), "alert"),
         "caution": icon(include_str!("../assets/octicons/stop-16.svg"), "stop"),
     });
-    format!("window.__GFMV_ICONS = {map};")
+    format!("window.__VIEWMARK_ICONS = {map};")
 }
 
-/// Menu command ids, exposed to the pages as `window.__GFMV_MENU_IDS`.
+/// Menu command ids, exposed to the pages as `window.__VIEWMARK_MENU_IDS`.
 fn menu_ids_js() -> String {
     use crate::menu::*;
     let map = serde_json::json!({
@@ -86,7 +86,7 @@ fn menu_ids_js() -> String {
         "ZOOM_IN": ZOOM_IN, "ZOOM_OUT": ZOOM_OUT, "ZOOM_RESET": ZOOM_RESET,
         "NEXT_TAB": NEXT_TAB, "PREV_TAB": PREV_TAB,
     });
-    format!("window.__GFMV_MENU_IDS = {map};")
+    format!("window.__VIEWMARK_MENU_IDS = {map};")
 }
 
 /// The tab strip (`part` = "tabs") or the menu row ("menubar") of the title bar.
@@ -104,9 +104,9 @@ fn chrome_page(part: &str) -> String {
 <html>
 <head>
 <meta charset="utf-8">
-<link rel="stylesheet" href="/__gfmv/chrome.css">
-<script src="/__gfmv/menu-ids.js"></script>
-<script src="/__gfmv/chrome.js" defer></script>
+<link rel="stylesheet" href="/__viewmark/chrome.css">
+<script src="/__viewmark/menu-ids.js"></script>
+<script src="/__viewmark/chrome.js" defer></script>
 </head>
 <body class="{part}">{body}</body>
 </html>
@@ -149,7 +149,7 @@ pub fn page(title: &str, body_html: &str, status: &str, is_document: bool) -> St
     // The contents panel is built by viewer.js; documents get its toggle button.
     let button = if is_document {
         format!(
-            r#"<button id="gfmv-toc-btn" aria-pressed="false" title="Table of contents (Ctrl+T)" aria-label="Table of contents">{}</button>"#,
+            r#"<button id="viewmark-toc-btn" aria-pressed="false" title="Table of contents (Ctrl+T)" aria-label="Table of contents">{}</button>"#,
             include_str!("../assets/octicons/list-unordered-16.svg")
                 .replacen("<svg ", "<svg class=\"octicon\" aria-hidden=\"true\" ", 1)
         )
@@ -163,17 +163,17 @@ pub fn page(title: &str, body_html: &str, status: &str, is_document: bool) -> St
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<link rel="stylesheet" href="/__gfmv/github-markdown.css">
-<link rel="stylesheet" href="/__gfmv/hljs.css">
-<link rel="stylesheet" href="/__gfmv/viewer.css">
-<script src="/__gfmv/icons.js"></script>
-<script src="/__gfmv/menu-ids.js"></script>
-<script src="/__gfmv/highlight.min.js"></script>
-<script src="/__gfmv/viewer.js" defer></script>
+<link rel="stylesheet" href="/__viewmark/github-markdown.css">
+<link rel="stylesheet" href="/__viewmark/hljs.css">
+<link rel="stylesheet" href="/__viewmark/viewer.css">
+<script src="/__viewmark/icons.js"></script>
+<script src="/__viewmark/menu-ids.js"></script>
+<script src="/__viewmark/highlight.min.js"></script>
+<script src="/__viewmark/viewer.js" defer></script>
 </head>
 <body>
 {button}
-<div id="gfmv-status"{status_class}>{status}</div>
+<div id="viewmark-status"{status_class}>{status}</div>
 <article class="markdown-body" id="content">
 {body_html}
 </article>
@@ -205,13 +205,13 @@ pub fn welcome(registered: bool) -> String {
     let body = format!(
         r#"<div class="welcome">
 {APP_ICON_SVG}
-<h1>GFM Viewer</h1>
+<h1>ViewMark</h1>
 <p class="hint">View Markdown files exactly as GitHub renders them. The view refreshes whenever the file changes.</p>
 <div class="actions">
 <button class="primary" data-cmd="open-dialog">Open a Markdown file…</button>
 {register_button}
 </div>
-<p class="hint">You can also drop a <code>.md</code> file on this window, or right-click one in File Explorer and choose <strong>View with GFM Viewer</strong>.</p>
+<p class="hint">You can also drop a <code>.md</code> file on this window, or right-click one in File Explorer and choose <strong>View with ViewMark</strong>.</p>
 <table>
 <thead><tr><th>Shortcut</th><th>Action</th></tr></thead>
 <tbody>
@@ -227,5 +227,5 @@ pub fn welcome(registered: bool) -> String {
 </table>
 </div>"#
     );
-    page("GFM Viewer", &body, "", false)
+    page("ViewMark", &body, "", false)
 }

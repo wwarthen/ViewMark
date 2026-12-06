@@ -18,9 +18,9 @@ use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdtxt", "mdtext"];
-const VERB: &str = "GFMViewer";
-const MENU_TEXT: &str = "View with GFM Viewer";
-const EXE_NAME: &str = "gfmviewer.exe";
+const VERB: &str = "ViewMark";
+const MENU_TEXT: &str = "View with ViewMark";
+const EXE_NAME: &str = "viewmark.exe";
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
@@ -38,7 +38,7 @@ fn exe_path() -> std::io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-/// Adds "View with GFM Viewer" to the Explorer context menu of Markdown files and lists the
+/// Adds "View with ViewMark" to the Explorer context menu of Markdown files and lists the
 /// app under "Open with". Everything lives under HKCU, so no administrator rights are needed.
 pub fn register() -> std::io::Result<()> {
     let exe = exe_path()?;
@@ -57,7 +57,7 @@ pub fn register() -> std::io::Result<()> {
     }
 
     let (app, _) = classes.create_subkey(format!("Applications\\{EXE_NAME}"))?;
-    app.set_value("FriendlyAppName", &"GFM Viewer")?;
+    app.set_value("FriendlyAppName", &"ViewMark")?;
     let (types, _) = app.create_subkey("SupportedTypes")?;
     for ext in MARKDOWN_EXTENSIONS {
         types.set_value(format!(".{ext}"), &"")?;
@@ -151,7 +151,7 @@ pub fn reveal_in_explorer(path: &Path) {
 /// Shortcuts, confirmations) gets the app's own icon, resource 1 in resources.rc.
 pub fn message(owner: HWND, text: &str, error: bool) {
     let text = wide(text);
-    let caption = wide("GFM Viewer");
+    let caption = wide("ViewMark");
     let mut params = MSGBOXPARAMSW {
         cbSize: std::mem::size_of::<MSGBOXPARAMSW>() as u32,
         hwndOwner: owner,
@@ -176,5 +176,5 @@ pub fn data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("GFMViewer")
+        .join("ViewMark")
 }

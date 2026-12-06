@@ -1,4 +1,4 @@
-//! Window placement and preferences, stored as JSON in %LOCALAPPDATA%\GFMViewer.
+//! Window placement and preferences, stored as JSON in %LOCALAPPDATA%\ViewMark.
 
 use std::path::PathBuf;
 

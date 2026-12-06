@@ -1,4 +1,4 @@
-# GFM Viewer
+# ViewMark
 
 A standalone Windows viewer for GitHub Flavored Markdown. It renders a file the way github.com
 does, refreshes automatically when the file changes on disk, has a table of contents, and
@@ -32,16 +32,16 @@ opens documents in tabs.
 - **Links.** Relative links to other Markdown files open in the viewer (including `#heading`
   fragments); <kbd>Ctrl</kbd>+click or middle-click opens them in a new tab. Links to folders open their README. Web links open in your browser. As on GitHub,
   a link or image path starting with `/` resolves from the root of the git repository.
-- **Explorer integration.** "View with GFM Viewer" in the File Explorer context menu for
+- **Explorer integration.** "View with ViewMark" in the File Explorer context menu for
   `.md`, `.markdown` and similar files, and an entry in "Open with".
-- **One file.** Everything (styles, scripts, icon) is embedded in `gfmviewer.exe`. The
+- **One file.** Everything (styles, scripts, icon) is embedded in `viewmark.exe`. The
   only runtime requirement is the Microsoft Edge WebView2 Runtime, which is part of Windows 10
   and 11. No .NET and no Visual C++ Redistributable are needed.
 
 ## Using it
 
 ```powershell
-gfmviewer.exe path\to\README.md
+viewmark.exe path\to\README.md
 ```
 
 Or start it without arguments and use **Open a Markdown file…**, or drop files on the window.
@@ -67,11 +67,11 @@ shortcut keys and the current state of the contents panel and zoom level. Press 
 
 ### Adding it to File Explorer
 
-Put `gfmviewer.exe` where you want to keep it (for example `%LOCALAPPDATA%\Programs\GFMViewer`),
+Put `viewmark.exe` where you want to keep it (for example `%LOCALAPPDATA%\Programs\ViewMark`),
 run it once without a file, and click **Add to Explorer menu**. Or from a terminal:
 
 ```powershell
-gfmviewer.exe --register
+viewmark.exe --register
 ```
 
 `--unregister` removes it again. Registration is per user (HKCU), so it needs no administrator
@@ -79,7 +79,7 @@ rights. It records the exe's current location, so register again if you move it.
 the entry appears under **Show more options** (or <kbd>Shift</kbd>+right-click), because the
 new compact menu only accepts packaged apps.
 
-Settings and the WebView2 cache are kept in `%LOCALAPPDATA%\GFMViewer`.
+Settings and the WebView2 cache are kept in `%LOCALAPPDATA%\ViewMark`.
 
 ## Building
 
@@ -94,7 +94,7 @@ Requirements:
 cargo build --release
 ```
 
-The result is `target\release\gfmviewer.exe` (about 8 MB). `cargo test` runs the unit tests.
+The result is `target\release\viewmark.exe` (about 8 MB). `cargo test` runs the unit tests.
 
 If cargo reports `link.exe not found` or `cannot open file 'ucrt.lib'`, the Windows SDK's
 registry entry is missing. Repairing the Windows SDK component in the Visual Studio Installer
