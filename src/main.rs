@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! GFM Viewer: a standalone Windows viewer that renders GitHub Flavored Markdown the way
-//! github.com does, refreshes when the file changes, and shows a floating table of contents.
+//! github.com does, refreshes when the file changes, and shows a table of contents. Documents
+//! open in tabs drawn in the title bar, in the style of Windows 11 Notepad.
 
 mod assets;
+mod frame;
 mod menu;
 mod render;
 mod settings;
@@ -28,13 +30,27 @@ use settings::{Rect, Settings};
 
 #[derive(Debug)]
 pub enum UserEvent {
-    FileChanged,
+    /// The file shown in the tab with this id changed on disk.
+    FileChanged(u32),
     Menu(u16),
-    Ipc(String),
-    Dropped(PathBuf),
+    Ipc(Source, String),
+    /// Files dropped on the window or sent by another instance.
+    OpenFiles(Vec<PathBuf>),
+    /// The window became active (true) or inactive.
+    Activated(bool),
+    /// The title bar colors may have changed.
+    FrameChanged,
 }
 
-/// The document currently shown; shared with the custom protocol handler.
+/// Which page an IPC message came from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Source {
+    Tab(u32),
+    Tabs,
+    MenuBar,
+}
+
+/// The document shown in a tab; shared with that tab's custom protocol handler.
 #[derive(Default)]
 struct Doc {
     path: Option<PathBuf>,
@@ -185,75 +201,305 @@ fn handle_request(doc: &SharedDoc, request: &Request<Vec<u8>>) -> Response<Cow<'
 
 // ---- Application ------------------------------------------------------------------------------
 
-struct App {
-    proxy: EventLoopProxy<UserEvent>,
+/// One open document (or the welcome page) and its web view.
+struct Tab {
+    id: u32,
+    view: WebView,
     doc: SharedDoc,
-    main_window: Window,
-    main_view: WebView,
     watcher: Option<notify::RecommendedWatcher>,
     reload_at: Option<Instant>,
     read_retries: u32,
-    settings: Settings,
+    /// Last contents panel state reported by the page, mirrored in the View menu.
+    toc: Value,
+}
+
+impl Tab {
+    fn path(&self) -> Option<PathBuf> {
+        self.doc.lock().unwrap().path.clone()
+    }
+
+    fn title(&self) -> String {
+        match self.path() {
+            Some(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            None => "Welcome".into(),
+        }
+    }
+
+    fn status(&self, msg: &str) {
+        let _ = self.view.evaluate_script(&format!("window.__gfmv && __gfmv.status({});", Value::from(msg)));
+    }
+}
+
+/// Where `open_document` puts a file.
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    /// The current tab (following a link).
+    Current,
+    /// A new tab, unless the file is already open or the current tab is the welcome page.
+    Auto,
+    /// A new tab unless the file is already open (ctrl-click or middle-click on a link).
+    NewTab,
+}
+
+/// Height of the tab strip and of the menu row, in logical pixels.
+const TITLE_HEIGHT: f64 = 40.0;
+const MENU_HEIGHT: f64 = 36.0;
+
+struct App {
+    proxy: EventLoopProxy<UserEvent>,
+    window: Window,
+    context: WebContext,
+    tabs: Vec<Tab>,
+    active: usize,
+    next_id: u32,
+    tabs_view: WebView,
+    menu_view: WebView,
     menu: menu::Menu,
+    /// Menu label rectangles in CSS pixels of the menu row page.
+    menu_labels: Vec<[f64; 4]>,
+    /// Top of the menu row and of the documents, in client pixels.
+    menu_top: i32,
+    doc_top: i32,
+    window_active: bool,
+    settings: Settings,
 }
 
 /// Zoom steps, as in Edge and Chrome.
 const ZOOM_LEVELS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 
+fn bounds(x: i32, y: i32, w: i32, h: i32) -> wry::Rect {
+    wry::Rect {
+        position: wry::dpi::PhysicalPosition::new(x, y).into(),
+        size: wry::dpi::PhysicalSize::new(w.max(0) as u32, h.max(0) as u32).into(),
+    }
+}
+
+fn welcome_url() -> String {
+    format!("{ORIGIN}{}welcome.html", assets::PREFIX)
+}
+
+fn background(theme: Theme) -> (u8, u8, u8, u8) {
+    if theme == Theme::Dark { (13, 17, 23, 255) } else { (255, 255, 255, 255) }
+}
+
 impl App {
     fn hwnd(&self) -> windows_sys::Win32::Foundation::HWND {
-        self.main_window.hwnd() as _
+        self.window.hwnd() as _
     }
 
-    fn doc_path(&self) -> Option<PathBuf> {
-        self.doc.lock().unwrap().path.clone()
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
     }
 
-    fn set_title(&self) {
-        let title = match self.doc_path() {
-            Some(p) => format!(
-                "{} - GFM Viewer",
-                p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-            ),
+    fn index_of(&self, id: u32) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    // ---- Layout -------------------------------------------------------------------------------
+
+    /// Places the tab strip, the menu row and the documents. The tab strip stops short of the
+    /// caption buttons and leaves the top edge free for resizing.
+    fn layout(&mut self) {
+        let hwnd = self.hwnd();
+        let size = self.window.inner_size();
+        let (w, h) = (size.width as i32, size.height as i32);
+        let scale = self.window.scale_factor();
+        let buttons = frame::caption_buttons(hwnd);
+        // The tab strip is exactly as tall as the caption buttons: Windows colors that band
+        // when "Show accent color on title bars" is on.
+        let title_h = buttons.map_or((TITLE_HEIGHT * scale).round() as i32, |b| b.bottom);
+        let tabs_right = buttons.map_or(w - (140.0 * scale) as i32, |b| b.left);
+        let menu_h = (MENU_HEIGHT * scale).round() as i32;
+        frame::TITLE_HEIGHT.store(title_h, std::sync::atomic::Ordering::Relaxed);
+        self.menu_top = title_h;
+        self.doc_top = title_h + menu_h;
+        let hidden = frame::hidden_top(hwnd);
+        let _ = self.tabs_view.set_bounds(bounds(0, hidden, tabs_right, title_h - hidden));
+        let _ = self.menu_view.set_bounds(bounds(0, title_h, w, menu_h));
+        for tab in &self.tabs {
+            let _ = tab.view.set_bounds(bounds(0, self.doc_top, w, h - self.doc_top));
+        }
+        self.update_frame();
+    }
+
+    /// Tells the tab strip how to draw itself: the accent color when the window is active and
+    /// Windows shows accent colors on title bars, and the height of the top resize band.
+    fn update_frame(&self) {
+        let accent = if self.window_active { frame::title_bar_accent() } else { None };
+        let grip = frame::top_inset(self.hwnd()) as f64 / self.window.scale_factor();
+        let state = serde_json::json!({ "accent": accent, "active": self.window_active, "grip": grip });
+        let _ = self.tabs_view.evaluate_script(&format!("window.__chrome && __chrome.setFrame({state});"));
+    }
+
+    fn doc_bounds(&self) -> wry::Rect {
+        let size = self.window.inner_size();
+        bounds(0, self.doc_top, size.width as i32, size.height as i32 - self.doc_top)
+    }
+
+    // ---- Tabs -----------------------------------------------------------------------------------
+
+    fn new_tab(&mut self, url: String) -> Option<usize> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let doc: SharedDoc = Arc::new(Mutex::new(Doc::default()));
+        let theme = self.window.theme();
+        let doc_bounds = self.doc_bounds();
+        let view = build_webview(&mut self.context, &doc, &self.proxy, Source::Tab(id), url)
+            .with_bounds(doc_bounds)
+            .with_visible(false)
+            .with_background_color(background(theme))
+            .build_as_child(&self.window);
+        let view = match view {
+            Ok(v) => v,
+            Err(e) => {
+                shell::message(self.hwnd(), &format!("Unable to open a new tab: {e}"), true);
+                return None;
+            }
+        };
+        let _ = view.zoom(self.settings.zoom);
+        // New tabs go to the right of the current one, as in Notepad.
+        let at = if self.tabs.is_empty() { 0 } else { self.active + 1 };
+        self.tabs.insert(at, Tab { id, view, doc, watcher: None, reload_at: None, read_retries: 0, toc: Value::Null });
+        if at <= self.active && self.tabs.len() > 1 {
+            self.active += 1;
+        }
+        Some(at)
+    }
+
+    fn select(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        if index != self.active && self.active < self.tabs.len() {
+            let _ = self.tabs[self.active].view.set_visible(false);
+        }
+        self.active = index;
+        let tab = &self.tabs[index];
+        let _ = tab.view.set_visible(true);
+        let _ = tab.view.focus();
+        let toc = tab.toc.clone();
+        self.toc_state(&toc);
+        self.update_tabs();
+    }
+
+    fn close_tab(&mut self, index: usize, control_flow: &mut ControlFlow) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        if self.tabs.len() == 1 {
+            *control_flow = ControlFlow::Exit;
+            return;
+        }
+        let was_active = index == self.active;
+        self.tabs.remove(index); // drops the web view and the file watcher
+        if index < self.active || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        if was_active {
+            // Like Notepad, go to the tab that took the closed one's place.
+            let next = index.min(self.tabs.len() - 1);
+            self.active = next;
+            self.select(next);
+        } else {
+            self.update_tabs();
+        }
+    }
+
+    fn move_tab(&mut self, id: u32, to: usize) {
+        let Some(from) = self.index_of(id) else { return };
+        let active_id = self.tab().id;
+        let tab = self.tabs.remove(from);
+        let to = to.min(self.tabs.len());
+        self.tabs.insert(to, tab);
+        self.active = self.index_of(active_id).unwrap_or(0);
+        self.update_tabs();
+    }
+
+    /// Sends the tab list to the tab strip and updates the window title (shown in the taskbar).
+    fn update_tabs(&self) {
+        let list: Vec<Value> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let path = t.path();
+                serde_json::json!({
+                    "id": t.id,
+                    "title": t.title(),
+                    "tooltip": path.map(|p| p.display().to_string()).unwrap_or_else(|| "Welcome".into()),
+                    "active": i == self.active,
+                })
+            })
+            .collect();
+        let _ = self.tabs_view.evaluate_script(&format!("window.__chrome && __chrome.setTabs({});", Value::from(list)));
+        let title = match self.tab().path() {
+            Some(_) => format!("{} - GFM Viewer", self.tab().title()),
             None => "GFM Viewer".into(),
         };
-        self.main_window.set_title(&title);
+        self.window.set_title(&title);
     }
 
-    fn open_document(&mut self, path: PathBuf, hash: &str) {
+    // ---- Documents ----------------------------------------------------------------------------
+
+    fn open_document(&mut self, path: PathBuf, hash: &str, target: Target) {
         let path = std::path::absolute(&path).unwrap_or(path);
         if !path.is_file() {
             shell::message(self.hwnd(), &format!("File not found:\n{}", path.display()), true);
             return;
         }
+        let index = match target {
+            Target::Current => self.active,
+            Target::Auto | Target::NewTab => {
+                let open = self.tabs.iter().position(|t| t.path().is_some_and(|p| p == path));
+                match open {
+                    Some(i) => {
+                        self.select(i);
+                        if !hash.is_empty() {
+                            let _ = self.tabs[i].view.evaluate_script(&format!(
+                                "window.__gfmv && __gfmv.scrollToId({});",
+                                Value::from(percent_decode(hash))
+                            ));
+                        }
+                        return;
+                    }
+                    _ if target == Target::Auto && self.tab().path().is_none() => self.active,
+                    _ => match self.new_tab(String::from("about:blank")) {
+                        Some(i) => i,
+                        None => return,
+                    },
+                }
+            }
+        };
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let root = find_root(&dir);
         let url_path = encode_path(path.strip_prefix(&root).unwrap_or(&path));
         {
-            let mut doc = self.doc.lock().unwrap();
+            let tab = &mut self.tabs[index];
+            let mut doc = tab.doc.lock().unwrap();
             doc.path = Some(path.clone());
             doc.root = root;
             doc.url_path = url_path.clone();
             doc.last_html = None;
+            drop(doc);
+            tab.reload_at = None;
+            tab.read_retries = 0;
         }
-        self.settings.last_dir = Some(dir.clone());
-        self.watch(&path);
+        self.settings.last_dir = Some(dir);
+        self.watch(index, &path);
         let fragment = if hash.is_empty() { String::new() } else { format!("#{hash}") };
-        let _ = self.main_view.load_url(&format!("{ORIGIN}{url_path}{fragment}"));
-        self.set_title();
-    }
-
-    fn show_welcome(&mut self) {
-        let _ = self.main_view.load_url(&format!("{ORIGIN}{}welcome.html", assets::PREFIX));
+        let _ = self.tabs[index].view.load_url(&format!("{ORIGIN}{url_path}{fragment}"));
+        self.select(index);
     }
 
     /// Watches the document's folder (editors often save by writing a temp file and renaming
     /// it over the original, which a watch on the file itself would miss).
-    fn watch(&mut self, path: &Path) {
-        self.watcher = None;
+    fn watch(&mut self, index: usize, path: &Path) {
+        let tab = &mut self.tabs[index];
+        tab.watcher = None;
         let Some(dir) = path.parent() else { return };
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_lowercase()) else { return };
         let proxy = self.proxy.clone();
+        let id = tab.id;
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(event) = res {
                 if event.kind.is_access() {
@@ -263,69 +509,80 @@ impl App {
                     p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == name)
                 });
                 if hit {
-                    let _ = proxy.send_event(UserEvent::FileChanged);
+                    let _ = proxy.send_event(UserEvent::FileChanged(id));
                 }
             }
         });
         if let Ok(mut w) = watcher
             && w.watch(dir, RecursiveMode::NonRecursive).is_ok() {
-                self.watcher = Some(w);
+                tab.watcher = Some(w);
             }
     }
 
-    /// Re-reads the file and swaps the new content into the page without reloading it.
-    fn refresh(&mut self, force: bool) {
-        let Some(path) = self.doc_path() else {
-            self.show_welcome();
+    /// Re-reads a tab's file and swaps the new content into the page without reloading it.
+    fn refresh(&mut self, index: usize, force: bool) {
+        let tab = &mut self.tabs[index];
+        let Some(path) = tab.path() else {
+            let _ = tab.view.load_url(&welcome_url());
             return;
         };
         match std::fs::read(&path) {
             Ok(bytes) => {
-                self.read_retries = 0;
+                tab.read_retries = 0;
                 let html = render::markdown(&render::decode(&bytes));
-                let mut doc = self.doc.lock().unwrap();
+                let mut doc = tab.doc.lock().unwrap();
                 if !force && doc.last_html.as_deref() == Some(html.as_str()) {
                     return;
                 }
                 let script = format!("window.__gfmv && __gfmv.update({});", Value::String(html.clone()));
                 doc.last_html = Some(html);
                 drop(doc);
-                let _ = self.main_view.evaluate_script(&script);
+                let _ = tab.view.evaluate_script(&script);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let msg = "The file was deleted or renamed. The view will update if it comes back.";
-                let _ = self
-                    .main_view
-                    .evaluate_script(&format!("window.__gfmv && __gfmv.status({});", Value::from(msg)));
+                tab.status("The file was deleted or renamed. The view will update if it comes back.");
             }
-            Err(_) if self.read_retries < 20 => {
+            Err(_) if tab.read_retries < 20 => {
                 // Probably still locked by the editor that is saving it: try again shortly.
-                self.read_retries += 1;
-                self.reload_at = Some(Instant::now() + Duration::from_millis(250));
+                tab.read_retries += 1;
+                tab.reload_at = Some(Instant::now() + Duration::from_millis(250));
             }
             Err(e) => {
-                self.read_retries = 0;
-                let msg = format!("Unable to read the file: {e}");
-                let _ = self
-                    .main_view
-                    .evaluate_script(&format!("window.__gfmv && __gfmv.status({});", Value::from(msg)));
+                tab.read_retries = 0;
+                tab.status(&format!("Unable to read the file: {e}"));
             }
         }
     }
 
     fn open_dialog(&mut self) {
         let start = self
-            .doc_path()
+            .tab()
+            .path()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .or_else(|| self.settings.last_dir.clone());
         if let Some(path) = shell::open_file_dialog(self.hwnd(), start.as_deref()) {
-            self.open_document(path, "");
+            self.open_document(path, "", Target::Auto);
         }
     }
 
+    fn open_files(&mut self, paths: Vec<PathBuf>) {
+        for path in paths {
+            if path.is_file() {
+                self.open_document(path, "", Target::Auto);
+            }
+        }
+        // Sent from Explorer through a second instance: come to the front.
+        if self.window.is_minimized() {
+            self.window.set_minimized(false);
+        }
+        self.window.set_focus();
+        let _ = self.tab().view.focus();
+    }
+
     /// A relative link was clicked in the document.
-    fn open_link(&mut self, url_path: &str, hash: &str) {
-        let root = self.doc.lock().unwrap().root.clone();
+    fn open_link(&mut self, url_path: &str, hash: &str, new_tab: bool) {
+        let target_tab = if new_tab { Target::NewTab } else { Target::Current };
+        let root = self.tab().doc.lock().unwrap().root.clone();
         let Some(target) = url_to_file(&root, url_path) else { return };
         if target.is_dir() {
             let readme = std::fs::read_dir(&target).ok().and_then(|entries| {
@@ -336,11 +593,11 @@ impl App {
                 })
             });
             match readme {
-                Some(readme) => self.open_document(readme, hash),
+                Some(readme) => self.open_document(readme, hash, target_tab),
                 None => shell::shell_open(&target),
             }
         } else if target.is_file() && shell::is_markdown(&target) {
-            self.open_document(target, hash);
+            self.open_document(target, hash, target_tab);
         } else if target.is_file() {
             // Hand documents and media to their default app, but never run programs or
             // scripts from a link: show those in Explorer instead.
@@ -359,14 +616,21 @@ impl App {
         }
     }
 
-    fn handle_ipc(&mut self, body: &str, control_flow: &mut ControlFlow) {
+    // ---- Commands -----------------------------------------------------------------------------
+
+    fn handle_ipc(&mut self, source: Source, body: &str, control_flow: &mut ControlFlow) {
         let Ok(msg) = serde_json::from_str::<Value>(body) else { return };
         let cmd = msg["cmd"].as_str().unwrap_or("");
+        // Messages that only make sense from the page shown in the current tab.
+        let from_active = match source {
+            Source::Tab(id) => self.tab().id == id,
+            _ => true,
+        };
         match cmd {
-            "open-link" => {
+            "open-link" if from_active => {
                 let path = msg["path"].as_str().unwrap_or("").to_owned();
                 let hash = msg["hash"].as_str().unwrap_or("").to_owned();
-                self.open_link(&path, &hash);
+                self.open_link(&path, &hash, msg["newTab"].as_bool().unwrap_or(false));
             }
             "open-external" => {
                 if let Some(url) = msg["url"].as_str() {
@@ -377,12 +641,86 @@ impl App {
                 }
             }
             "open-dialog" => self.open_dialog(),
-            "reload" => self.refresh(true),
-            "close" => *control_flow = ControlFlow::Exit,
+            "reload" => match source {
+                // A page asks for a reload when the theme changes: redo that tab.
+                Source::Tab(id) => {
+                    if let Some(i) = self.index_of(id) {
+                        self.refresh(i, true);
+                    }
+                }
+                _ => self.refresh(self.active, true),
+            },
+            "close" if from_active => self.close_tab(self.active, control_flow),
             "register" | "unregister" => self.registration(cmd == "register"),
-            "toc-state" => self.toc_state(&msg),
+            "toc-state" => {
+                if let Source::Tab(id) = source
+                    && let Some(i) = self.index_of(id) {
+                        self.tabs[i].toc = msg.clone();
+                        if i == self.active {
+                            self.toc_state(&msg);
+                        }
+                    }
+            }
             "zoom" => self.zoom_step(msg["step"].as_i64().unwrap_or(0) as i32),
-            "menu-key" => self.menu_key(msg["key"].as_str().unwrap_or("")),
+            "command" => {
+                if let Some(id) = msg["id"].as_u64() {
+                    self.handle_menu(id as u16, control_flow);
+                }
+            }
+            "menu-key" => {
+                let key = msg["key"].as_str().unwrap_or("");
+                let index = menu::TITLES.iter().position(|(_, k)| key.starts_with(*k)).unwrap_or(0);
+                self.open_menu(index, true);
+            }
+            "menu-open" => self.open_menu(msg["index"].as_u64().unwrap_or(0) as usize, false),
+            "menu-layout" => {
+                self.menu_labels = msg["rects"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .map(|r| {
+                                let n = |i: usize| r[i].as_f64().unwrap_or(0.0);
+                                [n(0), n(1), n(2), n(3)]
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+            }
+            "chrome-ready" => {
+                if source == Source::Tabs {
+                    self.update_tabs();
+                    self.update_frame();
+                }
+            }
+            "resize-top" => {
+                let _ = self.window.drag_resize_window(match msg["edge"].as_str() {
+                    Some("left") => tao::window::ResizeDirection::NorthWest,
+                    _ => tao::window::ResizeDirection::North,
+                });
+            }
+            "tab-select" => {
+                if let Some(i) = msg["id"].as_u64().and_then(|id| self.index_of(id as u32)) {
+                    self.select(i);
+                }
+            }
+            "tab-close" => {
+                if let Some(i) = msg["id"].as_u64().and_then(|id| self.index_of(id as u32)) {
+                    self.close_tab(i, control_flow);
+                }
+            }
+            "tab-move" => {
+                if let (Some(id), Some(to)) = (msg["id"].as_u64(), msg["to"].as_u64()) {
+                    self.move_tab(id as u32, to as usize);
+                }
+            }
+            "tab-index" => {
+                // Ctrl+9 goes to the last tab, as in browsers.
+                let n = msg["index"].as_u64().unwrap_or(0) as usize;
+                let i = if n >= 8 { self.tabs.len() - 1 } else { n };
+                if i < self.tabs.len() {
+                    self.select(i);
+                }
+            }
             _ => {}
         }
     }
@@ -390,12 +728,13 @@ impl App {
     fn handle_menu(&mut self, id: u16, control_flow: &mut ControlFlow) {
         match id {
             menu::OPEN => self.open_dialog(),
-            menu::RELOAD => self.refresh(true),
+            menu::RELOAD => self.refresh(self.active, true),
             menu::EXPLORER => {
                 let cmd = if shell::is_registered() { "unregister" } else { "register" };
                 self.registration(cmd == "register");
             }
-            menu::CLOSE => *control_flow = ControlFlow::Exit,
+            menu::CLOSE => self.close_tab(self.active, control_flow),
+            menu::EXIT => *control_flow = ControlFlow::Exit,
             menu::FIND => self.find(),
             menu::TOC => self.page_toc("toggle"),
             menu::DOCK_LEFT => self.page_toc("left"),
@@ -404,6 +743,8 @@ impl App {
             menu::ZOOM_IN => self.zoom_step(1),
             menu::ZOOM_OUT => self.zoom_step(-1),
             menu::ZOOM_RESET => self.zoom_step(0),
+            menu::NEXT_TAB => self.select((self.active + 1) % self.tabs.len()),
+            menu::PREV_TAB => self.select((self.active + self.tabs.len() - 1) % self.tabs.len()),
             menu::SHORTCUTS => shell::message(self.hwnd(), assets::SHORTCUTS_TEXT, false),
             menu::ABOUT => shell::message(
                 self.hwnd(),
@@ -419,24 +760,42 @@ impl App {
         }
     }
 
+    /// Opens menu `index` under its label in the menu row.
+    fn open_menu(&mut self, index: usize, keyboard: bool) {
+        use windows_sys::Win32::Foundation::{POINT, RECT};
+        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+        let mut origin = POINT { x: 0, y: self.menu_top };
+        unsafe { ClientToScreen(self.hwnd(), &mut origin) };
+        let scale = self.window.scale_factor();
+        let px = |v: f64| (v * scale).round() as i32;
+        let labels: Vec<RECT> = self
+            .menu_labels
+            .iter()
+            .map(|r| RECT {
+                left: origin.x + px(r[0]),
+                top: origin.y + px(r[1]),
+                right: origin.x + px(r[2]),
+                bottom: origin.y + px(r[3]),
+            })
+            .collect();
+        let menu_view = &self.menu_view;
+        self.menu.track(self.hwnd(), index, labels, keyboard, |open| {
+            let index = open.map_or(-1, |i| i as i64);
+            let _ = menu_view.evaluate_script(&format!("window.__chrome && __chrome.setOpen({index});"));
+        });
+        let _ = self.tab().view.focus();
+    }
+
     fn page_toc(&self, action: &str) {
-        let _ = self.main_view.evaluate_script(&format!("window.__gfmv && __gfmv.toc({action:?});"));
+        let _ = self.tab().view.evaluate_script(&format!("window.__gfmv && __gfmv.toc({action:?});"));
     }
 
     /// Opens WebView2's built-in find bar, which is bound to Ctrl+F inside the page.
-    /// Opens the menu bar for an Alt access key (or F10/a lone Alt when `key` is empty).
-    /// WebView2 keeps keyboard focus, so the page forwards these keys here.
-    fn menu_key(&self, key: &str) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SC_KEYMENU, WM_SYSCOMMAND};
-        let ch = key.chars().next().map_or(0, |c| c as isize);
-        unsafe { PostMessageW(self.hwnd(), WM_SYSCOMMAND, SC_KEYMENU as usize, ch) };
-    }
-
     fn find(&self) {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
             INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
         };
-        let _ = self.main_view.focus();
+        let _ = self.tab().view.focus();
         let key = |vk: u16, up: bool| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
@@ -458,9 +817,12 @@ impl App {
         self.set_zoom(next);
     }
 
+    /// Zoom applies to every tab, as in Notepad.
     fn set_zoom(&mut self, zoom: f64) {
         self.settings.zoom = zoom;
-        let _ = self.main_view.zoom(zoom);
+        for tab in &self.tabs {
+            let _ = tab.view.zoom(zoom);
+        }
         self.menu.set_text(menu::ZOOM_RESET, &format!("&Actual Size ({:.0}%)\tCtrl+0", zoom * 100.0));
     }
 
@@ -477,8 +839,10 @@ impl App {
             Err(e) => shell::message(self.hwnd(), &format!("Unable to update the registry: {e}"), true),
         }
         self.update_explorer_item();
-        if self.doc_path().is_none() {
-            self.show_welcome();
+        for tab in &self.tabs {
+            if tab.path().is_none() {
+                let _ = tab.view.load_url(&welcome_url());
+            }
         }
     }
 
@@ -491,7 +855,7 @@ impl App {
         self.menu.set_text(menu::EXPLORER, text);
     }
 
-    /// Mirrors the page's contents panel state in the View menu.
+    /// Mirrors the current page's contents panel state in the View menu.
     fn toc_state(&self, msg: &Value) {
         let available = msg["available"].as_bool().unwrap_or(false);
         for id in [menu::TOC, menu::DOCK_LEFT, menu::FLOAT, menu::DOCK_RIGHT] {
@@ -506,10 +870,29 @@ impl App {
         self.menu.set_dock(id);
     }
 
+    fn set_theme(&self, theme: Theme) {
+        frame::set_dark(self.hwnd(), theme == Theme::Dark);
+        for tab in &self.tabs {
+            let _ = tab.view.set_background_color(background(theme));
+        }
+    }
+
+    /// Re-reads files whose change timers are due; returns when the next one is due.
+    fn run_timers(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].reload_at.is_some_and(|at| now >= at) {
+                self.tabs[i].reload_at = None;
+                self.refresh(i, false);
+            }
+        }
+        self.tabs.iter().filter_map(|t| t.reload_at).min()
+    }
+
     fn save_settings(&mut self) {
-        self.settings.maximized = self.main_window.is_maximized();
-        if !self.settings.maximized && !self.main_window.is_minimized()
-            && let Some(r) = window_rect(&self.main_window) {
+        self.settings.maximized = self.window.is_maximized();
+        if !self.settings.maximized && !self.window.is_minimized()
+            && let Some(r) = window_rect(&self.window) {
                 self.settings.main = Some(r);
             }
         self.settings.save();
@@ -530,42 +913,39 @@ fn on_screen(target: &EventLoopWindowTarget<UserEvent>, r: &Rect) -> bool {
     })
 }
 
-fn build_webview(
-    context: &mut WebContext,
-    window: &Window,
+/// Starts a web view for a tab or a title bar page, served from `doc`.
+fn build_webview<'a>(
+    context: &'a mut WebContext,
     doc: &SharedDoc,
     proxy: &EventLoopProxy<UserEvent>,
+    source: Source,
     url: String,
-) -> wry::Result<WebView> {
+) -> WebViewBuilder<'a> {
     let protocol_doc = doc.clone();
     let ipc_proxy = proxy.clone();
     let drop_proxy = proxy.clone();
-    let dark = window.theme() == Theme::Dark;
-    let mut builder = WebViewBuilder::new_with_web_context(context)
+    WebViewBuilder::new_with_web_context(context)
         .with_url(url)
-        .with_background_color(if dark { (13, 17, 23, 255) } else { (255, 255, 255, 255) })
         .with_devtools(cfg!(debug_assertions))
         .with_hotkeys_zoom(false) // zoom keys go through the page so the menu stays in step
         .with_custom_protocol("app".into(), move |_id, request| handle_request(&protocol_doc, &request))
         .with_ipc_handler(move |request: Request<String>| {
-            let _ = ipc_proxy.send_event(UserEvent::Ipc(request.body().clone()));
+            let _ = ipc_proxy.send_event(UserEvent::Ipc(source, request.body().clone()));
         })
-        .with_navigation_handler(|url| url.starts_with("http://app.localhost/"))
+        .with_navigation_handler(|url| url.starts_with("http://app.localhost/") || url == "about:blank")
         .with_new_window_req_handler(|url, _features| {
             let lower = url.to_ascii_lowercase();
             if lower.starts_with("https://") || (lower.starts_with("http://") && !lower.starts_with("http://app.localhost")) {
                 shell::shell_open(&url);
             }
             NewWindowResponse::Deny
-        });
-    builder = builder.with_drag_drop_handler(move |event| {
-        if let DragDropEvent::Drop { paths, .. } = event
-            && let Some(p) = paths.into_iter().next() {
-                let _ = drop_proxy.send_event(UserEvent::Dropped(p));
+        })
+        .with_drag_drop_handler(move |event| {
+            if let DragDropEvent::Drop { paths, .. } = event {
+                let _ = drop_proxy.send_event(UserEvent::OpenFiles(paths));
             }
-        true
-    });
-    builder.build(window)
+            true
+        })
 }
 
 fn main() {
@@ -587,39 +967,55 @@ fn main() {
         }
         _ => {}
     }
-    let initial = args.iter().find(|a| !a.starts_with("--")).map(PathBuf::from);
+    let files: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
+    // Files opened from Explorer join the window that is already open, as tabs.
+    let new_window = args.iter().any(|a| a == "--new-window");
+    if !files.is_empty() && !new_window && frame::send_to_running(&files) {
+        return;
+    }
 
     let settings = Settings::load();
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let icon = Icon::from_resource(1, None).ok();
 
-    // Main window.
-    let mut main_menu = menu::Menu::new();
-    let mut main_builder = WebViewWindow::main(&settings, icon.clone()).with_menu(main_menu.bar as isize);
-    if let Some(r) = settings.main.filter(|r| on_screen(&event_loop, r)) {
-        main_builder = main_builder
-            .with_position(PhysicalPosition::new(r.x, r.y))
-            .with_inner_size(PhysicalSize::new(r.w, r.h));
+    let mut builder = WindowBuilder::new()
+        .with_title("GFM Viewer")
+        .with_window_icon(icon.clone())
+        .with_taskbar_icon(icon)
+        .with_inner_size(LogicalSize::new(1060.0, 860.0))
+        .with_min_inner_size(LogicalSize::new(420.0, 260.0))
+        .with_maximized(settings.maximized)
+        .with_visible(false);
+    let saved = settings.main.filter(|r| on_screen(&event_loop, r));
+    if let Some(r) = saved {
+        builder = builder.with_position(PhysicalPosition::new(r.x, r.y));
     }
-    let main_window = main_builder.build(&event_loop).expect("create main window");
-    main_menu.attach(main_window.hwnd() as _, proxy.clone());
-    // Outer size was saved; correct for the frame so the window does not grow each launch.
-    if let Some(r) = settings.main.filter(|r| on_screen(&event_loop, r)) {
-        let outer = main_window.outer_size();
-        let inner = main_window.inner_size();
+    let window = builder.build(&event_loop).expect("create main window");
+    frame::attach(window.hwnd() as _, proxy.clone());
+    // The saved size is the outer size: restore it exactly (the frame changed above).
+    if let Some(r) = saved {
+        let outer = window.outer_size();
+        let inner = window.inner_size();
         let (fw, fh) = (outer.width.saturating_sub(inner.width), outer.height.saturating_sub(inner.height));
-        main_window.set_inner_size(PhysicalSize::new(r.w.saturating_sub(fw), r.h.saturating_sub(fh)));
+        window.set_inner_size(PhysicalSize::new(r.w.saturating_sub(fw), r.h.saturating_sub(fh)));
     }
 
-    let doc: SharedDoc = Arc::new(Mutex::new(Doc::default()));
     let mut context = WebContext::new(Some(shell::data_dir().join("WebView2")));
-    let welcome = format!("{ORIGIN}{}welcome.html", assets::PREFIX);
-    let main_view = match build_webview(&mut context, &main_window, &doc, &proxy, welcome) {
+    let chrome_doc: SharedDoc = Arc::new(Mutex::new(Doc::default()));
+    let chrome_view = |context: &mut WebContext, source: Source, page: &str| {
+        build_webview(context, &chrome_doc, &proxy, source, format!("{ORIGIN}{}{page}", assets::PREFIX))
+            .with_transparent(true)
+            .with_bounds(bounds(0, 0, 0, 0))
+            .build_as_child(&window)
+    };
+    let views = chrome_view(&mut context, Source::Tabs, "tabs.html")
+        .and_then(|tabs| Ok((tabs, chrome_view(&mut context, Source::MenuBar, "menubar.html")?)));
+    let (tabs_view, menu_view) = match views {
         Ok(v) => v,
         Err(e) => {
             shell::message(
-                main_window.hwnd() as _,
+                window.hwnd() as _,
                 &format!(
                     "GFM Viewer needs the Microsoft Edge WebView2 Runtime, which could not be started:\n{e}\n\n\
                      It is included with Windows 10 and 11. If it was removed, install it from\n\
@@ -630,42 +1026,64 @@ fn main() {
             return;
         }
     };
+
     let mut app = App {
         proxy: proxy.clone(),
-        doc,
-        main_window,
-        main_view,
-        watcher: None,
-        reload_at: None,
-        read_retries: 0,
+        window,
+        context,
+        tabs: Vec::new(),
+        active: 0,
+        next_id: 1,
+        tabs_view,
+        menu_view,
+        menu: menu::Menu::new(),
+        menu_labels: Vec::new(),
+        menu_top: 0,
+        doc_top: 0,
+        window_active: true,
         settings,
-        menu: main_menu,
     };
+    app.set_theme(app.window.theme());
+    app.layout();
     app.update_explorer_item();
     app.toc_state(&Value::Null);
     let zoom = app.settings.zoom;
     app.set_zoom(zoom);
-    if let Some(path) = initial {
-        app.open_document(path, "");
+    if app.new_tab(welcome_url()).is_none() {
+        return;
     }
+    app.select(0);
+    for file in files {
+        app.open_document(file, "", Target::Auto);
+    }
+    app.window.set_visible(true);
+    let _ = app.tab().view.focus();
 
     event_loop.run(move |event, _target, control_flow| {
-        // Keep the WebContext alive for the lifetime of the event loop.
-        let _ = &context;
         *control_flow = ControlFlow::Wait;
 
         match event {
             Event::NewEvents(StartCause::Init) => {}
-            Event::UserEvent(UserEvent::FileChanged) => {
+            Event::UserEvent(UserEvent::FileChanged(id)) => {
                 // Debounce: editors often write a file in several steps.
-                app.reload_at = Some(Instant::now() + Duration::from_millis(150));
-            }
-            Event::UserEvent(UserEvent::Ipc(body)) => app.handle_ipc(&body, control_flow),
-            Event::UserEvent(UserEvent::Menu(id)) => app.handle_menu(id, control_flow),
-            Event::UserEvent(UserEvent::Dropped(path)) => {
-                if path.is_file() {
-                    app.open_document(path, "");
+                if let Some(i) = app.index_of(id) {
+                    app.tabs[i].reload_at = Some(Instant::now() + Duration::from_millis(150));
                 }
+            }
+            Event::UserEvent(UserEvent::Ipc(source, body)) => app.handle_ipc(source, &body, control_flow),
+            Event::UserEvent(UserEvent::Menu(id)) => app.handle_menu(id, control_flow),
+            Event::UserEvent(UserEvent::OpenFiles(paths)) => app.open_files(paths),
+            Event::UserEvent(UserEvent::Activated(active)) => {
+                app.window_active = active;
+                app.update_frame();
+            }
+            Event::UserEvent(UserEvent::FrameChanged) => app.update_frame(),
+            Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. } => {
+                app.layout();
+            }
+            Event::WindowEvent { event: WindowEvent::ThemeChanged(theme), .. } => app.set_theme(theme),
+            Event::WindowEvent { event: WindowEvent::Focused(true), .. } => {
+                let _ = app.tab().view.focus();
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 *control_flow = ControlFlow::Exit;
@@ -677,30 +1095,10 @@ fn main() {
         if *control_flow == ControlFlow::Exit {
             return;
         }
-        if let Some(at) = app.reload_at
-            && Instant::now() >= at {
-                app.reload_at = None;
-                app.refresh(false);
-            }
-        if let Some(at) = app.reload_at {
+        if let Some(at) = app.run_timers() {
             *control_flow = ControlFlow::WaitUntil(at);
         }
     });
-}
-
-/// Builder for the main window, kept separate so the defaults are easy to find.
-struct WebViewWindow;
-
-impl WebViewWindow {
-    fn main(settings: &Settings, icon: Option<Icon>) -> WindowBuilder {
-        WindowBuilder::new()
-            .with_title("GFM Viewer")
-            .with_window_icon(icon.clone())
-            .with_taskbar_icon(icon)
-            .with_inner_size(LogicalSize::new(1060.0, 860.0))
-            .with_min_inner_size(LogicalSize::new(360.0, 240.0))
-            .with_maximized(settings.maximized)
-    }
 }
 
 #[cfg(test)]

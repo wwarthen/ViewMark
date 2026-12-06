@@ -424,7 +424,8 @@
   }
 
   // ---- Links, buttons and keys ------------------------------------------------------------
-  document.addEventListener("click", (ev) => {
+  document.addEventListener("click", onClick, true);
+  function onClick(ev) {
     const btn = ev.target.closest && ev.target.closest("[data-cmd]");
     if (btn) {
       ev.preventDefault();
@@ -447,12 +448,12 @@
       if (url.pathname === location.pathname) {
         scrollToId(decodeURIComponent(url.hash.slice(1)));
       } else {
-        send({ cmd: "open-link", path: decodeURIComponent(url.pathname), hash: url.hash.slice(1) });
+        send({ cmd: "open-link", path: decodeURIComponent(url.pathname), hash: url.hash.slice(1), newTab: ev.ctrlKey || ev.button === 1 });
       }
     } else if (/^(https?|mailto):$/.test(url.protocol)) {
       send({ cmd: "open-external", url: url.href });
     }
-  }, true);
+  }
 
   window.addEventListener("wheel", (ev) => {
     if (!ev.ctrlKey) return;
@@ -460,9 +461,11 @@
     send({ cmd: "zoom", step: ev.deltaY < 0 ? 1 : -1 });
   }, { passive: false });
 
-  // Middle-click and ctrl-click would otherwise ask for a new window.
+  // Middle-click opens Markdown links in a new tab (and would otherwise ask for a new window).
   document.addEventListener("auxclick", (ev) => {
-    if (ev.target.closest && ev.target.closest("a")) ev.preventDefault();
+    if (!(ev.target.closest && ev.target.closest("a"))) return;
+    ev.preventDefault();
+    if (ev.button === 1) onClick(ev);
   }, true);
 
   let altAlone = false;
@@ -499,6 +502,22 @@
     if (ctrl && key === "t") {
       ev.preventDefault();
       if (panel) setTocVisible(!toc.visible);
+      return;
+    }
+    // Tabs.
+    const ids = window.__GFMV_MENU_IDS || {};
+    let id = null;
+    if (ctrl && key === "tab") id = ev.shiftKey ? ids.PREV_TAB : ids.NEXT_TAB;
+    else if (ctrl && key === "pagedown") id = ids.NEXT_TAB;
+    else if (ctrl && key === "pageup") id = ids.PREV_TAB;
+    else if (ctrl && /^[1-9]$/.test(key)) {
+      ev.preventDefault();
+      send({ cmd: "tab-index", index: Number(key) - 1 });
+      return;
+    }
+    if (id != null) {
+      ev.preventDefault();
+      send({ cmd: "command", id });
       return;
     }
     let cmd = null;

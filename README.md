@@ -1,8 +1,8 @@
 # GFM Viewer
 
 A standalone Windows viewer for GitHub Flavored Markdown. It renders a file the way github.com
-does, refreshes automatically when the file changes on disk, and has a floating table of
-contents window.
+does, refreshes automatically when the file changes on disk, has a table of contents, and
+opens documents in tabs.
 
 ## Features
 
@@ -24,8 +24,13 @@ contents window.
   Toggle it with the button at the top right of the page or <kbd>Ctrl</kbd>+<kbd>T</kbd>. It
   highlights the section you are reading, jumps to a heading when clicked, has a filter box,
   and remembers its layout.
+- **Tabs.** Open documents are tabs in the title bar, in the style of Windows 11 Notepad,
+  over the Mica backdrop (or your accent color, if Windows shows it on title bars). The tab strip
+  and menus follow the light or dark theme. Each tab refreshes on its own. Drag tabs to reorder
+  them; middle-click closes one. Files opened from File Explorer join the window that is already
+  open (start with `--new-window` to get a separate one).
 - **Links.** Relative links to other Markdown files open in the viewer (including `#heading`
-  fragments). Links to folders open their README. Web links open in your browser. As on GitHub,
+  fragments); <kbd>Ctrl</kbd>+click or middle-click opens them in a new tab. Links to folders open their README. Web links open in your browser. As on GitHub,
   a link or image path starting with `/` resolves from the root of the git repository.
 - **Explorer integration.** "View with GFM Viewer" in the File Explorer context menu for
   `.md`, `.markdown` and similar files, and an entry in "Open with".
@@ -39,11 +44,13 @@ contents window.
 gfmviewer.exe path\to\README.md
 ```
 
-Or start it without arguments and use **Open a Markdown file…**, or drop a file on the window.
+Or start it without arguments and use **Open a Markdown file…**, or drop files on the window.
+Each file opens in its own tab.
 
-Every command is also on the **File**, **View** and **Help** menus, which show the shortcut keys and the
-current state of the contents panel and zoom level. Press <kbd>Alt</kbd> or <kbd>F10</kbd> (or <kbd>Alt</kbd> plus the
-underlined letter) to use the menu bar from the keyboard.
+Every command is also on the **File**, **View** and **Help** menus below the tabs, which show the
+shortcut keys and the current state of the contents panel and zoom level. Press <kbd>Alt</kbd> or
+<kbd>F10</kbd> (or <kbd>Alt</kbd> plus the underlined letter) to use the menus from the keyboard;
+<kbd>Left</kbd> and <kbd>Right</kbd> move between them.
 
 | Shortcut | Action |
 | --- | --- |
@@ -52,8 +59,10 @@ underlined letter) to use the menu bar from the keyboard.
 | <kbd>F5</kbd> | Reload |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Find in page |
 | <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom |
-| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Close |
-| <kbd>Alt</kbd> / <kbd>F10</kbd> | Menu bar |
+| <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Next or previous tab |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>9</kbd> | Go to a tab (9 is the last) |
+| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Close the tab (the window closes with the last one) |
+| <kbd>Alt</kbd> / <kbd>F10</kbd> | Menus |
 
 ### Adding it to File Explorer
 
@@ -99,11 +108,13 @@ fixes it; until then, load the build environment into the current PowerShell fir
 | Path | Purpose |
 | --- | --- |
 | `src/main.rs` | Windows, event loop, file watching, IPC with the pages, link handling |
-| `src/menu.rs` | Native menu bar (File, View, Help) |
+| `src/frame.rs` | Title bar drawn by the app: Mica, native caption buttons, hit testing, single window |
+| `src/menu.rs` | File, View and Help menus, opened under the labels of the menu row |
 | `src/render.rs` | Markdown to HTML with GitHub's options, HTML tag filtering |
 | `src/assets.rs` | Embedded web assets, page templates, content security policy |
 | `src/shell.rs` | Explorer registration, open dialog, opening links |
 | `src/settings.rs` | Saved window position and zoom level |
+| `assets/chrome.js`, `chrome.css` | Tab strip and menu row pages |
 | `assets/viewer.js` | Page script: anchors, alert icons, highlighting, Mermaid, math, scroll keeping, contents panel |
 | `assets/vendor/` | Third-party web assets (see below) |
 | `samples/` | Test documents covering every feature |

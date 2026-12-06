@@ -39,6 +39,11 @@ pub fn get(name: &str) -> Option<(Cow<'static, [u8]>, &'static str)> {
             css,
         ),
         "viewer.js" => (s(include_str!("../assets/viewer.js")), js),
+        "chrome.css" => (s(include_str!("../assets/chrome.css")), css),
+        "chrome.js" => (s(include_str!("../assets/chrome.js")), js),
+        "menu-ids.js" => (Cow::Owned(menu_ids_js().into_bytes()), js),
+        "tabs.html" => (Cow::Owned(chrome_page("tabs").into_bytes()), "text/html; charset=utf-8"),
+        "menubar.html" => (Cow::Owned(chrome_page("menubar").into_bytes()), "text/html; charset=utf-8"),
         "icons.js" => (Cow::Owned(icons_js().into_bytes()), js),
         "highlight.min.js" => (s(include_str!("../assets/vendor/highlight.min.js")), js),
         "mermaid.min.js" => (s(include_str!("../assets/vendor/mermaid.min.js")), js),
@@ -66,6 +71,42 @@ fn icons_js() -> String {
     format!("window.__GFMV_ICONS = {map};")
 }
 
+/// Menu command ids, exposed to the pages as `window.__GFMV_MENU_IDS`.
+fn menu_ids_js() -> String {
+    use crate::menu::*;
+    let map = serde_json::json!({
+        "OPEN": OPEN, "RELOAD": RELOAD, "CLOSE": CLOSE, "FIND": FIND, "TOC": TOC,
+        "ZOOM_IN": ZOOM_IN, "ZOOM_OUT": ZOOM_OUT, "ZOOM_RESET": ZOOM_RESET,
+        "NEXT_TAB": NEXT_TAB, "PREV_TAB": PREV_TAB,
+    });
+    format!("window.__GFMV_MENU_IDS = {map};")
+}
+
+/// The tab strip (`part` = "tabs") or the menu row ("menubar") of the title bar.
+fn chrome_page(part: &str) -> String {
+    let body = if part == "tabs" {
+        r#"<div id="tabs" role="tablist"></div><button id="add" title="Open a file in a new tab (Ctrl+O)" aria-label="Open a file"></button>"#.to_string()
+    } else {
+        crate::menu::TITLES
+            .iter()
+            .map(|(title, _)| format!(r#"<button class="menu" tabindex="-1"><u>{}</u>{}</button>"#, &title[..1], &title[1..]))
+            .collect()
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/__gfmv/chrome.css">
+<script src="/__gfmv/menu-ids.js"></script>
+<script src="/__gfmv/chrome.js" defer></script>
+</head>
+<body class="{part}">{body}</body>
+</html>
+"#
+    )
+}
+
 /// Shown by Help > Keyboard Shortcuts.
 pub const SHORTCUTS_TEXT: &str = "Ctrl+O\tOpen a file\n\
     F5\tReload\n\
@@ -74,8 +115,10 @@ pub const SHORTCUTS_TEXT: &str = "Ctrl+O\tOpen a file\n\
     Ctrl++\tZoom in (also Ctrl+mouse wheel)\n\
     Ctrl+-\tZoom out\n\
     Ctrl+0\tActual size\n\
-    Ctrl+W\tClose\n\
-    Alt\tUse the menu bar from the keyboard";
+    Ctrl+Tab\tNext tab (Ctrl+Shift+Tab for the previous one)\n\
+    Ctrl+1 to 9\tGo to a tab\n\
+    Ctrl+W\tClose the tab\n\
+    Alt or F10\tUse the menus from the keyboard";
 
 pub fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -116,6 +159,7 @@ pub fn page(title: &str, body_html: &str, status: &str, is_document: bool) -> St
 <link rel="stylesheet" href="/__gfmv/hljs.css">
 <link rel="stylesheet" href="/__gfmv/viewer.css">
 <script src="/__gfmv/icons.js"></script>
+<script src="/__gfmv/menu-ids.js"></script>
 <script src="/__gfmv/highlight.min.js"></script>
 <script src="/__gfmv/viewer.js" defer></script>
 </head>
@@ -156,7 +200,8 @@ pub fn welcome(registered: bool) -> String {
 <tr><td><kbd>F5</kbd></td><td>Reload</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Find in page</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd></td><td>Zoom</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>Close</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>Next or previous tab</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>Close the tab</td></tr>
 </tbody>
 </table>
 </div>"#
