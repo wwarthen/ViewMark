@@ -1,0 +1,2 @@
+assets/vendor/** -diff linguist-vendored
+*.ico binary

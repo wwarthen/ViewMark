@@ -1,0 +1,48 @@
+/* Page chrome around .markdown-body, matching github.com's file view. */
+html, body { margin: 0; padding: 0; }
+body { background-color: #ffffff; }
+@media (prefers-color-scheme: dark) { body { background-color: #0d1117; } }
+
+.markdown-body {
+  box-sizing: border-box;
+  min-width: 200px;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 45px;
+}
+@media (max-width: 767px) { .markdown-body { padding: 15px; } }
+
+/* github.com does not give highlighted blocks a separate background from <pre>. */
+.markdown-body pre code.hljs { background: transparent; padding: 0; overflow: visible; display: inline; }
+
+/* Alert title icons (github.com uses the .mr-2 utility). */
+.markdown-body .markdown-alert-title svg.octicon { margin-right: 8px; }
+
+/* Mermaid and math rendered output. */
+.markdown-body .mermaid-diagram { margin-bottom: 16px; text-align: center; overflow-x: auto; }
+.markdown-body .mermaid-diagram svg { max-width: 100%; height: auto; }
+.markdown-body .math-display { display: block; overflow-x: auto; overflow-y: hidden; margin-bottom: 16px; text-align: center; }
+.markdown-body .render-error { color: var(--fgColor-danger); white-space: pre-wrap; }
+
+/* Status banner (file missing, read errors). */
+#gfmv-status {
+  display: none; position: sticky; top: 0; z-index: 10;
+  padding: 8px 16px; font: 13px "Segoe UI", sans-serif;
+  background: #fff8c5; color: #3b2300; border-bottom: 1px solid #d4a72c66;
+}
+#gfmv-status.visible { display: block; }
+@media (prefers-color-scheme: dark) {
+  #gfmv-status { background: #bb800926; color: #e3b341; border-bottom-color: #bb800966; }
+}
+
+/* Welcome screen. */
+.welcome { text-align: center; padding-top: 48px; }
+.welcome .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 24px 0; }
+.welcome button {
+  font: 500 14px "Segoe UI", sans-serif; padding: 6px 16px; border-radius: 6px; cursor: pointer;
+  color: var(--fgColor-default); background: var(--bgColor-muted); border: 1px solid var(--borderColor-default);
+}
+.welcome button.primary { color: #fff; background: #1f883d; border-color: #1f883d; }
+.welcome button:hover { filter: brightness(1.08); }
+.welcome .hint { color: var(--fgColor-muted); }
+.welcome table { display: inline-table; text-align: left; }

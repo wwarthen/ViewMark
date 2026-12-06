@@ -1,0 +1,146 @@
+//! Web assets embedded in the executable and the HTML page templates.
+
+use std::borrow::Cow;
+
+/// Origin the custom `app` protocol is served from inside WebView2.
+pub const ORIGIN: &str = "http://app.localhost";
+/// Path prefix for the viewer's own assets (everything else maps to the document tree).
+pub const PREFIX: &str = "/__gfmv/";
+
+/// Content-Security-Policy applied to every page: only the viewer's own scripts may run,
+/// so raw HTML inside a Markdown file can never execute script or reach the IPC bridge.
+pub const CSP: &str = "default-src 'none'; \
+    script-src http://app.localhost/__gfmv/; \
+    style-src 'self' 'unsafe-inline'; \
+    img-src * data: blob:; media-src *; font-src 'self' data:; \
+    connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+const GITHUB_CSS: &str = include_str!("../assets/vendor/github-markdown.css");
+const HLJS_LIGHT: &str = include_str!("../assets/vendor/hljs-github.min.css");
+const HLJS_DARK: &str = include_str!("../assets/vendor/hljs-github-dark.min.css");
+const VIEWER_CSS: &str = include_str!("../assets/viewer.css");
+
+/// Returns (content, mime type) for a viewer asset by name.
+pub fn get(name: &str) -> Option<(Cow<'static, [u8]>, &'static str)> {
+    let js = "text/javascript; charset=utf-8";
+    let css = "text/css; charset=utf-8";
+    let html = "text/html; charset=utf-8";
+    let s = |text: &'static str| Cow::Borrowed(text.as_bytes());
+    Some(match name {
+        "github-markdown.css" => (s(GITHUB_CSS), css),
+        "viewer.css" => (s(VIEWER_CSS), css),
+        "hljs.css" => (
+            Cow::Owned(
+                format!(
+                    "@media (prefers-color-scheme: light) {{ {HLJS_LIGHT} }}\n\
+                     @media (prefers-color-scheme: dark) {{ {HLJS_DARK} }}\n"
+                )
+                .into_bytes(),
+            ),
+            css,
+        ),
+        "viewer.js" => (s(include_str!("../assets/viewer.js")), js),
+        "icons.js" => (Cow::Owned(icons_js().into_bytes()), js),
+        "highlight.min.js" => (s(include_str!("../assets/vendor/highlight.min.js")), js),
+        "mermaid.min.js" => (s(include_str!("../assets/vendor/mermaid.min.js")), js),
+        "tex-svg-full.js" => (s(include_str!("../assets/vendor/tex-svg-full.js")), js),
+        "toc.html" => (s(include_str!("../assets/toc.html")), html),
+        "toc.js" => (s(include_str!("../assets/toc.js")), js),
+        _ => return None,
+    })
+}
+
+/// Octicons used in alert titles, exposed to the page as `window.__GFMV_ICONS`.
+fn icons_js() -> String {
+    let icon = |svg: &str, name: &str| {
+        svg.replacen(
+            "<svg ",
+            &format!("<svg class=\"octicon octicon-{name}\" aria-hidden=\"true\" "),
+            1,
+        )
+    };
+    let map = serde_json::json!({
+        "note": icon(include_str!("../assets/octicons/info-16.svg"), "info"),
+        "tip": icon(include_str!("../assets/octicons/light-bulb-16.svg"), "light-bulb"),
+        "important": icon(include_str!("../assets/octicons/report-16.svg"), "report"),
+        "warning": icon(include_str!("../assets/octicons/alert-16.svg"), "alert"),
+        "caution": icon(include_str!("../assets/octicons/stop-16.svg"), "stop"),
+    });
+    format!("window.__GFMV_ICONS = {map};")
+}
+
+pub fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Wraps rendered Markdown (or the welcome screen) in the full viewer page.
+pub fn page(title: &str, body_html: &str, status: &str) -> String {
+    let status_class = if status.is_empty() { "" } else { " class=\"visible\"" };
+    format!(
+        r#"<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="stylesheet" href="/__gfmv/github-markdown.css">
+<link rel="stylesheet" href="/__gfmv/hljs.css">
+<link rel="stylesheet" href="/__gfmv/viewer.css">
+<script src="/__gfmv/icons.js"></script>
+<script src="/__gfmv/highlight.min.js"></script>
+<script src="/__gfmv/viewer.js" defer></script>
+</head>
+<body>
+<div id="gfmv-status"{status_class}>{status}</div>
+<article class="markdown-body" id="content">
+{body_html}
+</article>
+</body>
+</html>
+"#,
+        title = escape_html(title),
+        status = escape_html(status),
+    )
+}
+
+pub fn welcome(registered: bool) -> String {
+    let register_button = if registered {
+        r#"<button data-cmd="unregister">Remove from Explorer menu</button>"#
+    } else {
+        r#"<button data-cmd="register">Add to Explorer menu</button>"#
+    };
+    let body = format!(
+        r#"<div class="welcome">
+<h1>GFM Viewer</h1>
+<p class="hint">View Markdown files exactly as GitHub renders them. The view refreshes whenever the file changes.</p>
+<div class="actions">
+<button class="primary" data-cmd="open-dialog">Open a Markdown file…</button>
+{register_button}
+</div>
+<p class="hint">You can also drop a <code>.md</code> file on this window, or right-click one in File Explorer and choose <strong>View with GFM Viewer</strong>.</p>
+<table>
+<thead><tr><th>Shortcut</th><th>Action</th></tr></thead>
+<tbody>
+<tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>Open a file</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>Show or hide the table of contents</td></tr>
+<tr><td><kbd>F5</kbd></td><td>Reload</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Find in page</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd> / <kbd>Ctrl</kbd>+<kbd>0</kbd></td><td>Zoom</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>Close</td></tr>
+</tbody>
+</table>
+</div>"#
+    );
+    page("GFM Viewer", &body, "")
+}
