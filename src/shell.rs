@@ -11,8 +11,9 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
 };
 use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_SHOWNORMAL,
+    MB_ICONERROR, MB_OK, MB_USERICON, MSGBOXPARAMSW, MessageBoxIndirectW, SW_SHOWNORMAL,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -146,11 +147,28 @@ pub fn reveal_in_explorer(path: &Path) {
     let _ = std::process::Command::new("explorer.exe").arg("/select,").arg(path).spawn();
 }
 
+/// Shows a message. Errors get the standard error icon; everything else (About, Keyboard
+/// Shortcuts, confirmations) gets the app's own icon, resource 1 in resources.rc.
 pub fn message(owner: HWND, text: &str, error: bool) {
     let text = wide(text);
     let caption = wide("GFM Viewer");
-    let flags = MB_OK | if error { MB_ICONERROR } else { MB_ICONINFORMATION };
-    unsafe { MessageBoxW(owner, text.as_ptr(), caption.as_ptr(), flags) };
+    let mut params = MSGBOXPARAMSW {
+        cbSize: std::mem::size_of::<MSGBOXPARAMSW>() as u32,
+        hwndOwner: owner,
+        hInstance: unsafe { GetModuleHandleW(std::ptr::null()) },
+        lpszText: text.as_ptr(),
+        lpszCaption: caption.as_ptr(),
+        dwStyle: MB_OK | MB_ICONERROR,
+        lpszIcon: std::ptr::null(),
+        dwContextHelpId: 0,
+        lpfnMsgBoxCallback: None,
+        dwLanguageId: 0,
+    };
+    if !error {
+        params.dwStyle = MB_OK | MB_USERICON;
+        params.lpszIcon = 1 as *const u16; // MAKEINTRESOURCE(1)
+    }
+    unsafe { MessageBoxIndirectW(&params) };
 }
 
 /// Per-user folder for settings and the WebView2 cache.
