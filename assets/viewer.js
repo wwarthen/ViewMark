@@ -259,6 +259,8 @@
     reportToc(mode);
     root.setProperty("--gfmv-dock-left", "0px");
     root.setProperty("--gfmv-dock-right", "0px");
+    // Keeps the contents button clear of the document's scrollbar.
+    root.setProperty("--gfmv-scrollbar", (document.body.offsetWidth - document.body.clientWidth) + "px");
     panel.style.cssText = "";
     if (mode === "float") {
       const w = clamp(toc.w, 200, Math.max(200, vw - 16));
@@ -355,7 +357,7 @@
   }
 
   let scrollQueued = false;
-  window.addEventListener("scroll", () => {
+  document.body.addEventListener("scroll", () => {
     if (scrollQueued) return;
     scrollQueued = true;
     requestAnimationFrame(() => { scrollQueued = false; updateActive(); });
@@ -402,9 +404,9 @@
 
   // Replace the document body after the file changed on disk, keeping the reader's place.
   function update(html) {
-    const scroller = document.scrollingElement;
+    const scroller = document.body; // see viewer.css: the body scrolls, not the window
     const atBottom = scroller.scrollTop > 0 &&
-      scroller.scrollTop + window.innerHeight >= scroller.scrollHeight - 4;
+      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
     const top = scroller.scrollTop;
     // Freeze the page height so the browser does not clamp the scroll position while
     // diagrams and math are re-rendered.
@@ -541,6 +543,10 @@
 
   function start() {
     if (!content()) return;
+    // The body is the scroller (see viewer.css). Keyboard scrolling (arrows, Page Up/Down,
+    // Space, Home/End) only reaches a scroller that has focus, so give it focus.
+    document.body.tabIndex = -1;
+    document.body.focus({ preventScroll: true });
     buildPanel();
     if (!panel) reportToc("right"); // no contents panel on this page
     const hashId = initialHash();
