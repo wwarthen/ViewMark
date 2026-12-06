@@ -52,7 +52,27 @@
   });
 
   // ---- Tab strip ----------------------------------------------------------------------------
-  const ICON = '<svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"><path d="M3.5 1.5h5.75L12.5 4.75v9.75h-9z"/><path d="M9 1.5v3.5h3.5"/><path d="M5.25 12V8.25l1.25 1.5 1.25-1.5V12M9.75 8.25V12m-1.1-1.1 1.1 1.1 1.1-1.1"/></svg>';
+  // The app icon at 16 px, drawn from the same pixel layouts as tools/make-icon.ps1. The
+  // layout matching the display scale is used (24 device pixels at 150%, and so on) so its
+  // edges fall on whole pixels.
+  const ICON_LAYOUTS = {
+    16: { hash: [[3, 2, 1, 6], [6, 2, 1, 6], [2, 3, 6, 1], [2, 6, 6, 1]], bar: [9, 4, 5, 2],
+          lines: [[2, 9, 12, 1], [2, 11, 10, 1], [2, 13, 7, 1]], radius: 3 },
+    20: { hash: [[4, 3, 1, 7], [7, 3, 1, 7], [3, 4, 6, 1], [3, 7, 6, 1]], bar: [11, 5, 6, 2],
+          lines: [[3, 12, 14, 1], [3, 14, 12, 1], [3, 16, 9, 1]], radius: 4 },
+    24: { hash: [[4, 3, 2, 9], [9, 3, 2, 9], [3, 4, 9, 2], [3, 9, 9, 2]], bar: [14, 6, 7, 3],
+          lines: [[3, 14, 18, 2], [3, 17, 15, 2], [3, 20, 11, 2]], radius: 4.5 },
+  };
+  function appIcon() {
+    const ratio = window.devicePixelRatio || 1;
+    const size = ratio >= 1.75 ? 16 : ratio >= 1.375 ? 24 : ratio >= 1.125 ? 20 : 16;
+    const l = ICON_LAYOUTS[size];
+    const rect = (r, fill) => `<rect x="${r[0]}" y="${r[1]}" width="${r[2]}" height="${r[3]}" fill="${fill}"/>`;
+    return `<svg class="icon app-icon" width="16" height="16" viewBox="0 0 ${size} ${size}" aria-hidden="true">` +
+      `<rect width="${size}" height="${size}" rx="${l.radius}" fill="#1f2328"/>` +
+      `<g shape-rendering="crispEdges">` + l.hash.map((r) => rect(r, "#ffffff")).join("") +
+      rect(l.bar, "#4493f8") + l.lines.map((r) => rect(r, "#9198a1")).join("") + `</g></svg>`;
+  }
   const CLOSE = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"></path></svg>';
   const PLUS = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z"></path></svg>';
 
@@ -67,7 +87,7 @@
     const strip = document.getElementById("tabs");
     strip.innerHTML = list.map((t) =>
       `<div class="tab${t.active ? " active" : ""}" data-id="${t.id}" role="tab" aria-selected="${t.active}" title="${escapeHtml(t.tooltip)}">` +
-      ICON + `<span class="title">${escapeHtml(t.title)}</span>` +
+      appIcon() + `<span class="title">${escapeHtml(t.title)}</span>` +
       `<button class="close" tabindex="-1" title="Close tab (Ctrl+W)" aria-label="Close tab">${CLOSE}</button></div>`
     ).join("");
     const active = strip.querySelector(".tab.active");
