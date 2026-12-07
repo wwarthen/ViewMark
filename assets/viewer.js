@@ -552,6 +552,11 @@
     const hashId = initialHash();
     enhance(() => { if (hashId) scrollToId(hashId); });
   }
+  // The browser's own right-click menu (Back, Refresh, Save as, Inspect...) means nothing in a
+  // viewer, so it is turned off. Text boxes keep it for cut and paste; Ctrl+C still copies.
+  document.addEventListener("contextmenu", (ev) => {
+    if (!ev.target.closest("input, textarea")) ev.preventDefault();
+  });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 
